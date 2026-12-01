@@ -196,6 +196,22 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(odd.count(f'<td width="50%" bgcolor="{render.PANEL}"'), 2)
         self.assertEqual(odd.count(f'<td colspan="2" bgcolor="{render.PANEL}"'), 1)
 
+    def test_signal_can_carry_its_own_question_when_table_has_extra_rows(self):
+        # В таблице на строку больше, чем сигналов: по порядку строк вопрос не найти, он задан у сигнала.
+        issue = copy.deepcopy(EXAMPLE)
+        issue["table"].append({**issue["table"][-1], "signal": "Сигнал только для таблицы", "question": "Вопрос только из таблицы?"})
+        without = visible(render.mail(render.check(issue))["html"])
+        self.assertEqual(without.count("Возможный вопрос клиенту"), 1)
+        for signal, row in zip(issue["signals"], issue["table"][1:]):
+            signal["question"] = row["question"]
+        shown = visible(render.mail(render.check(issue))["html"])
+        self.assertEqual(shown.count("Возможный вопрос клиенту"), 1 + len(issue["signals"]))
+        self.assertNotIn("Вопрос только из таблицы", shown)
+        # Вопрос, которого нет в таблице, не попал бы на страницу: сборщик его не принимает.
+        issue["signals"][0]["question"] = "Вопрос, которого нет в таблице?"
+        with self.assertRaises(render.IssueError):
+            render.check(issue)
+
     def test_page_keeps_sections_for_links(self):
         page = render.page(render.check(EXAMPLE))
         for anchor in ("main", "signals", "signal-2", "signal-3", "product", "noise"):
