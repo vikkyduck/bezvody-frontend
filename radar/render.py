@@ -274,7 +274,8 @@ def _human_date(day: dt.date, *, year: bool = True) -> str:
 # ---------- страница ----------
 
 # Страница оформлена тем же языком, что и письмо: одна колонка для чтения, три цвета текста без серого,
-# подпись блока на своей строке, жирные заголовки. Решение Виктории от 01.12.2026: прежняя страница
+# подпись блока на своей строке. Крупные заголовки набраны по правилу сайта из AGENTS.md: вес 400,
+# плотная строка, обычная разрядка. Жирным набраны подписи, плитки и вопросы. Решение Виктории от 01.12.2026: прежняя страница
 # с мелким текстом в две колонки и таблицей из пяти столбцов читалась тяжело.
 CSS = (
     "*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px;-webkit-text-size-adjust:100%}"
@@ -284,21 +285,21 @@ CSS = (
     ".top{display:flex;justify-content:space-between;gap:16px;font-size:14px;line-height:20px}.top+.top{margin-top:8px}"
     ".brand{color:#EEF2F8;text-decoration:none;font-weight:700;letter-spacing:.02em}"
     ".label{margin:0;font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE}"
-    "h1{margin:56px 0 0;font-size:36px;line-height:42px;font-weight:700;letter-spacing:-.01em}"
-    ".essence{margin:8px 0 0;font-size:22px;line-height:32px;font-weight:600}"
-    ".hero .label{margin-top:40px}.hero.plain .label{margin-top:56px}.hero.plain .essence{font-size:30px;line-height:38px;font-weight:700;letter-spacing:-.01em}"
+    "h1{margin:56px 0 0;font-size:46px;line-height:1.08;font-weight:400}"
+    ".essence{margin:8px 0 0;font-size:22px;line-height:32px;font-weight:400}"
+    ".hero .label{margin-top:40px}.hero.plain .label{margin-top:56px}.hero.plain .essence{margin-top:12px;font-size:38px;line-height:1.1;font-weight:400}"
     ".map{display:grid;grid-template-columns:repeat(var(--n,2),1fr);gap:8px;margin-top:32px}"
     ".map a{display:block;background:#1A1C21;border-top:2px solid #E4A9CE;padding:16px 16px 18px;color:#EEF2F8;text-decoration:none;font-weight:700;font-size:17px;line-height:23px}"
     ".map a .n{display:block;margin-bottom:6px;color:#E4A9CE;font-size:14px;line-height:20px}"
     ".part{margin-top:72px}.kicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0}"
     ".num{font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE}"
     ".tag{display:inline-block;border:1px solid #E4A9CE;color:#E4A9CE;padding:2px 10px;font-size:13px;line-height:20px;font-weight:700}"
-    "h2{margin:8px 0 0;font-size:28px;line-height:36px;font-weight:700;letter-spacing:-.01em}"
-    "h3{margin:8px 0 0;font-size:22px;line-height:30px;font-weight:700}"
+    "h2{margin:12px 0 0;font-size:36px;line-height:1.1;font-weight:400}"
+    "h3{margin:8px 0 0;font-size:22px;line-height:30px;font-weight:600}"
     "h3.label,h4.label{margin:32px 0 0;font-size:14px;line-height:20px;letter-spacing:0}h3.label+p{margin-top:8px}"
     ".signal{margin-top:56px}.signal:first-of-type{margin-top:24px}"
     ".figure{margin-top:32px;background:#E4A9CE;color:#131417;padding:24px}.figure .label{color:#131417}"
-    ".figure .value{margin:8px 0 0;font-size:44px;line-height:50px;font-weight:700;letter-spacing:-.02em}"
+    ".figure .value{margin:8px 0 0;font-size:54px;line-height:1.05;font-weight:400}"
     ".figure .caption{margin:8px 0 0;font-weight:700}.figure p{margin:8px 0 0}"
     ".panel{margin-top:32px;background:#1A1C21;padding:24px}.panel .label+p{margin-top:8px}"
     ".ask{border-left:3px solid #E4A9CE}.ask p:not(.label){font-size:20px;line-height:29px;font-weight:700}.ask .label+p{margin-top:8px}"
@@ -310,11 +311,11 @@ CSS = (
     "ul{margin:8px 0 0;padding-left:22px}li{margin-top:12px}li::marker{color:#E4A9CE}"
     "footer{margin-top:72px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
     "button{margin-top:24px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
-    "@media(max-width:640px){body{font-size:17px}.wrap{padding:20px 20px 56px}h1{margin-top:40px;font-size:28px;line-height:34px}"
-    ".essence{font-size:20px;line-height:29px}.hero.plain .label{margin-top:40px}.hero.plain .essence{font-size:24px;line-height:31px}"
+    "@media(max-width:640px){body{font-size:17px}.wrap{padding:20px 20px 56px}h1{margin-top:40px;font-size:34px}"
+    ".essence{font-size:20px;line-height:29px}.hero.plain .label{margin-top:40px}.hero.plain .essence{font-size:29px}"
     ".map{grid-template-columns:repeat(2,1fr)}.map a:last-child:nth-child(odd){grid-column:1/-1}"
-    "h2{font-size:24px;line-height:31px}h3{font-size:20px;line-height:27px}.part{margin-top:56px}"
-    ".figure,.panel,.row{padding:20px}.figure .value{font-size:36px;line-height:42px}.ask p:not(.label){font-size:18px;line-height:26px}"
+    "h2{font-size:28px}h3{font-size:20px;line-height:27px}.part{margin-top:56px}"
+    ".figure,.panel,.row{padding:20px}.figure .value{font-size:44px}.ask p:not(.label){font-size:18px;line-height:26px}"
     "dl{grid-template-columns:1fr;gap:4px}dt{padding-top:12px}}"
     "@media print{button{display:none}body{background:#fff;color:#000}a,.label,.num,.tag,dt,.map a .n{color:#333}.tag{border-color:#999}"
     ".wrap{max-width:none;padding:0}.map a,.panel,.row{background:#f5f5f5;color:#000}.figure{background:#eee}"
