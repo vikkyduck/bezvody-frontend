@@ -229,6 +229,9 @@ def check(issue: Any) -> dict[str, Any]:
             # в самом абзаце сигнала, и тогда повторять их не нужно.
             **{key: _text(item.get(key), f"{place}.{key}", problems, required=False) for key in ("badge", "contour", "feature")},
             "short": _text(item.get("short"), f"{place}.short", problems, required=False, heading=True),
+            # Вопрос клиенту для письма. Нужен, когда строк в сводной таблице больше, чем сигналов,
+            # и по порядку строк вопрос сигнала не найти. На странице вопрос стоит в таблице.
+            "question": _text(item.get("question"), f"{place}.question", problems, required=False),
             "sources": _sources(item.get("sources"), f"{place}.sources", problems, linked=bool(LINK.search(text))),
         })
     rows = issue.get("table") or []
@@ -238,6 +241,12 @@ def check(issue: Any) -> dict[str, Any]:
     for n, row in enumerate(rows, 1):
         row = row if isinstance(row, dict) else {}
         clean["table"].append({key: _text(row.get(key), f"table[{n}].{key}", problems) for key in TABLE_KEYS})
+    # Страница несет выпуск целиком, а вопрос сигнала на ней стоит только в таблице:
+    # поэтому вопрос сигнала должен слово в слово совпадать с вопросом одной из ее строк.
+    asked = {row["question"] for row in clean["table"]}
+    for n, signal in enumerate(clean["signals"], 1):
+        if signal["question"] and signal["question"] not in asked:
+            problems.append(f"signals[{n}].question: вопрос должен совпадать с вопросом одной из строк сводной таблицы")
     noise = issue.get("noise") or []
     if not isinstance(noise, list):
         problems.append("noise: нужен список")
@@ -526,8 +535,10 @@ def _letter(issue: dict[str, Any]) -> dict[str, Any]:
         # Карта сути: по два-три слова на сигнал. Есть, только если слова даны у каждого сигнала.
         "map": [(n, short) for n, short in enumerate(shorts, 1)] if all(shorts) else [],
         "main": {"title": m["title"], "what": _essence(m["what"]), "why": _essence(m["why"]), "question": _essence(m["question"])},
-        "signals": [{"n": n, "title": s["title"], "text": _essence(s["text"]),
-                     "question": _essence(rows[n - 1]["question"]) if rows else ""} for n, s in enumerate(signals, 2)],
+        "signals": [{"n": n, "title": s["title"], "text": _essence(s["text"]), "question": _essence(q) if q else ""}
+                    for n, s in enumerate(signals, 2)
+                    # Свой вопрос сигнала важнее порядка строк таблицы.
+                    for q in [s["question"] or (rows[n - 1]["question"] if rows else "")]],
         "figure": {"value": figure["value"], "caption": figure["caption"], "note": _essence(figure["note"]) if figure["note"] else ""} if figure else None,
     }
 
