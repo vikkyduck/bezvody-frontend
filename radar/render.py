@@ -273,28 +273,52 @@ def _human_date(day: dt.date, *, year: bool = True) -> str:
 
 # ---------- страница ----------
 
+# Страница оформлена тем же языком, что и письмо: одна колонка для чтения, три цвета текста без серого,
+# подпись блока на своей строке. Крупные заголовки набраны по правилу сайта из AGENTS.md: вес 400,
+# плотная строка, обычная разрядка. Жирным набраны подписи, плитки и вопросы. Решение Виктории от 01.12.2026: прежняя страница
+# с мелким текстом в две колонки и таблицей из пяти столбцов читалась тяжело.
 CSS = (
-    "*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:85px}"
-    "body{margin:0;background:#0c0d10;color:#eef2f8;font:16px/1.65 Manrope,Arial,sans-serif}"
-    "a{color:#e4a9ce}button{font:inherit;background:#e4a9ce;border:0;color:#131417;padding:12px 20px;cursor:pointer;font-weight:700}"
-    "header{border-bottom:1px solid #34353c;background:#0c0d10ed;position:sticky;top:0;z-index:2}"
-    "nav,.wrap{max-width:1120px;margin:auto;padding:22px 32px}nav{display:flex;justify-content:space-between;gap:20px;align-items:center}"
-    ".brand{color:#eef2f8;text-decoration:none;font-weight:700}nav .links{display:flex;gap:22px;font-size:13px}"
-    "h1{font-size:clamp(38px,6vw,72px);line-height:1.04;font-weight:400;margin:28px 0}"
-    "h2{font-size:clamp(25px,3vw,38px);line-height:1.15;font-weight:400}h3{font-size:21px;font-weight:500;line-height:1.3}"
-    ".eyebrow{font-size:12px;font-weight:700;letter-spacing:.08em;color:#e4a9ce}.lead{font-size:21px;max-width:850px}"
-    ".muted{color:#a7adb8}.hero{padding:52px 0 38px}.section{padding:34px 0;border-top:1px solid #303138}"
-    ".note{padding:20px 24px;border-left:3px solid #e4a9ce;background:#19191e;margin:24px 0}"
-    ".cols{display:grid;grid-template-columns:1.3fr 1fr;gap:32px}.card{background:#131417;border:1px solid #303138;padding:26px;margin:16px 0}"
-    ".sources a{display:block;margin:8px 0}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}"
-    "td,th{border:1px solid #35363d;padding:14px;text-align:left;vertical-align:top}th{color:#e4a9ce;font-weight:700}"
-    ".tag{display:inline-block;margin:14px 0 0;padding:3px 9px;border:1px solid #e4a9ce;color:#e4a9ce;font-size:11px;line-height:1.45;font-weight:700;letter-spacing:.08em}"
-    ".lead p{margin:12px 0 0}.card h3{margin:14px 0 0}"
-    "footer{padding:36px 0;color:#a7adb8;font-size:13px}"
-    "@media(max-width:650px){.wrap,nav{padding:18px}.cols{grid-template-columns:1fr}nav .links{gap:12px;font-size:12px}"
-    ".hero{padding:24px 0}.lead{font-size:18px}.card{padding:22px}h1{font-size:40px}nav .links a:first-child{display:none}}"
-    "@media print{header,button{display:none}body{background:white;color:black}a,.eyebrow,.muted,th{color:#444}"
-    ".wrap{max-width:none;padding:0}.card,.note{background:#fafafa;border-color:#999}"
+    "*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px;-webkit-text-size-adjust:100%}"
+    "body{margin:0;background:#131417;color:#EEF2F8;font:18px/1.6 Manrope,-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif}"
+    "a{color:#E4A9CE;text-underline-offset:3px}p{margin:16px 0 0}"
+    ".wrap{max-width:776px;margin:0 auto;padding:24px 28px 72px}"
+    ".top{display:flex;justify-content:space-between;gap:16px;font-size:14px;line-height:20px}.top+.top{margin-top:8px}"
+    ".brand{color:#EEF2F8;text-decoration:none;font-weight:700;letter-spacing:.02em}"
+    ".label{margin:0;font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE}"
+    "h1{margin:56px 0 0;font-size:46px;line-height:1.08;font-weight:400}"
+    ".essence{margin:8px 0 0;font-size:22px;line-height:32px;font-weight:400}"
+    ".hero .label{margin-top:40px}.hero.plain .label{margin-top:56px}.hero.plain .essence{margin-top:12px;font-size:38px;line-height:1.1;font-weight:400}"
+    ".map{display:grid;grid-template-columns:repeat(var(--n,2),1fr);gap:8px;margin-top:32px}"
+    ".map a{display:block;background:#1A1C21;border-top:2px solid #E4A9CE;padding:16px 16px 18px;color:#EEF2F8;text-decoration:none;font-weight:700;font-size:17px;line-height:23px}"
+    ".map a .n{display:block;margin-bottom:6px;color:#E4A9CE;font-size:14px;line-height:20px}"
+    ".part{margin-top:72px}.kicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0}"
+    ".num{font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE}"
+    ".tag{display:inline-block;border:1px solid #E4A9CE;color:#E4A9CE;padding:2px 10px;font-size:13px;line-height:20px;font-weight:700}"
+    "h2{margin:12px 0 0;font-size:36px;line-height:1.1;font-weight:400}"
+    "h3{margin:8px 0 0;font-size:22px;line-height:30px;font-weight:600}"
+    "h3.label,h4.label{margin:32px 0 0;font-size:14px;line-height:20px;letter-spacing:0}h3.label+p{margin-top:8px}"
+    ".signal{margin-top:56px}.signal:first-of-type{margin-top:24px}"
+    ".figure{margin-top:32px;background:#E4A9CE;color:#131417;padding:24px}.figure .label{color:#131417}"
+    ".figure .value{margin:8px 0 0;font-size:54px;line-height:1.05;font-weight:400}"
+    ".figure .caption{margin:8px 0 0;font-weight:700}.figure p{margin:8px 0 0}"
+    ".panel{margin-top:32px;background:#1A1C21;padding:24px}.panel .label+p{margin-top:8px}"
+    ".ask{border-left:3px solid #E4A9CE}.ask p:not(.label){font-size:20px;line-height:29px;font-weight:700}.ask .label+p{margin-top:8px}"
+    ".sources{margin-top:24px;font-size:16px;line-height:24px}.sources a{display:block;margin-top:8px}"
+    ".row{margin-top:8px;background:#1A1C21;padding:24px}.label+.row{margin-top:16px}"
+    ".row h3{margin:0;font-size:20px;line-height:28px}"
+    "dl{display:grid;grid-template-columns:200px 1fr;gap:12px 24px;margin:16px 0 0}"
+    "dt{font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE;padding-top:5px}dd{margin:0}"
+    "ul{margin:8px 0 0;padding-left:22px}li{margin-top:12px}li::marker{color:#E4A9CE}"
+    "footer{margin-top:72px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
+    "button{margin-top:24px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
+    "@media(max-width:640px){body{font-size:17px}.wrap{padding:20px 20px 56px}h1{margin-top:40px;font-size:34px}"
+    ".essence{font-size:20px;line-height:29px}.hero.plain .label{margin-top:40px}.hero.plain .essence{font-size:29px}"
+    ".map{grid-template-columns:repeat(2,1fr)}.map a:last-child:nth-child(odd){grid-column:1/-1}"
+    "h2{font-size:28px}h3{font-size:20px;line-height:27px}.part{margin-top:56px}"
+    ".figure,.panel,.row{padding:20px}.figure .value{font-size:44px}.ask p:not(.label){font-size:18px;line-height:26px}"
+    "dl{grid-template-columns:1fr;gap:4px}dt{padding-top:12px}}"
+    "@media print{button{display:none}body{background:#fff;color:#000}a,.label,.num,.tag,dt,.map a .n{color:#333}.tag{border-color:#999}"
+    ".wrap{max-width:none;padding:0}.map a,.panel,.row{background:#f5f5f5;color:#000}.figure{background:#eee}"
     "a[href^=\"http\"]:after{content:\" (\" attr(href) \")\";font-size:9px;word-break:break-all}}"
 )
 H = html.escape
@@ -369,56 +393,85 @@ def _source_links(sources: list[dict[str, str]]) -> str:
         for s in sources)
 
 
-def _table_html(rows: list[dict[str, str]], labels: dict[str, str]) -> str:
-    top = "".join(f"<th>{H(labels['col_' + key])}</th>" for key in TABLE_KEYS)
-    body = "".join("<tr>" + "".join(f"<td>{_rich(r[k])}</td>" for k in TABLE_KEYS) + "</tr>" for r in rows)
-    return f"<table><tr>{top}</tr>{body}</table>"
+def _rows_html(rows: list[dict[str, str]], labels: dict[str, str]) -> str:
+    """Сводная таблица карточками: в строке таблицы пять длинных текстов, столбцами они читаются тяжело."""
+    def row(r: dict[str, str]) -> str:
+        pairs = "".join(f"<dt>{H(labels['col_' + key])}</dt><dd>{_rich(r[key])}</dd>" for key in TABLE_KEYS[1:])
+        return f'<article class="row"><h3>{_rich(r["signal"])}</h3><dl>{pairs}</dl></article>'
+    return "".join(row(r) for r in rows)
 
 
 def page(issue: dict[str, Any]) -> str:
     fonts = "".join(re.findall(r"@font-face\{[^}]*\}", FONTS_FROM.read_text(encoding="utf-8")))
     if not fonts:
         raise IssueError(f"в {FONTS_FROM.name} не нашлись шрифты Manrope для страницы")
-    m, L = issue["main"], issue["labels"]
+    m, L, signals, table = issue["main"], issue["labels"], issue["signals"], issue["table"]
 
-    def tag(text: str) -> str:
-        return f'<p class="tag">{H(text.upper())}</p>' if text else ""
+    def label(text: str, tag: str = "p") -> str:
+        return f'<{tag} class="label">{H(text)}</{tag}>'
+
+    def kicker(n: int, name: str, badge: str) -> str:
+        return (f'<p class="kicker"><span class="num">{n:02d}</span>' + (f'<span class="num">{H(name)}</span>' if name else "")
+                + (f'<span class="tag">{H(badge)}</span>' if badge else "") + "</p>")
+
+    def ask(question: str) -> str:
+        return f'<div class="panel ask">{label(L["question"])}{_p(question)}</div>' if question else ""
+
+    # Суть: первый абзац вывода набран крупнее, остальные обычным текстом.
+    lead = _lines(issue["summary"])
+    essence = f'<p class="essence">{_rich(lead[0])}</p>' + "".join(f"<p>{_rich(part)}</p>" for part in lead[1:])
+    # Карта сути работает как оглавление: плитка ведет к своему сигналу.
+    tiles = [("main", 1, m["short"] or m["title"])] + [(f"signal-{n}", n, s["short"] or s["title"]) for n, s in enumerate(signals, 2)]
+    card_map = (f'<nav class="map" style="--n:{min(len(tiles), 4)}">'
+                + "".join(f'<a href="#{anchor}"><span class="n">{n:02d}</span>{_typo(text)}</a>' for anchor, n, text in tiles) + "</nav>")
+
+    figure = ""
+    if issue["figure"]:
+        f = issue["figure"]
+        figure = (f'<div class="figure">{label(L["figure"])}<p class="value">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
+                  f'<p class="caption">{_typo(f["caption"])}</p>' + (_p(f["note"]) if f["note"] else "") + "</div>")
+    main_sources = f'<div class="sources">{_source_links(m["sources"])}</div>' if m["sources"] else ""
+    main = (f'<section class="part" id="main">{kicker(1, L["main"], m["badge"])}<h2>{H(m["title"])}</h2>'
+            f'{label(L["what"], "h3")}{_p(m["what"])}{figure}{label(L["why"], "h3")}{_p(m["why"])}'
+            f'<div class="panel" id="idea">{label(L["product"])}{_p(m["product"])}</div>{ask(m["question"])}{main_sources}</section>')
+
+    # Вопрос клиенту у сигнала: свой или из строки таблицы с тем же номером, как в письме.
+    rows = table if len(table) == 1 + len(signals) else None
 
     def card(n: int, s: dict[str, Any]) -> str:
-        extra = " ".join(f"<strong>{H(L[label])}:</strong> {_rich(s[key])}."
-                         for key, label in (("contour", "col_contour"), ("feature", "col_feature")) if s[key])
-        return (f'<article class="card" id="signal-{n}"><span class="eyebrow">СИГНАЛ 0{n}</span>{tag(s["badge"])}'
-                f'<h3>{H(s["title"])}</h3>{_p(s["text"])}' + (f"<p>{extra}</p>" if extra else "")
+        extra = " ".join(f"<strong>{H(L[name])}:</strong> {_rich(s[key])}."
+                         for key, name in (("contour", "col_contour"), ("feature", "col_feature")) if s[key])
+        question = s["question"] or (rows[n - 1]["question"] if rows else "")
+        return (f'<article class="signal" id="signal-{n}">{kicker(n, "", s["badge"])}<h3>{H(s["title"])}</h3>{_p(s["text"])}'
+                + (f"<p>{extra}</p>" if extra else "") + ask(question)
                 + (f'<div class="sources">{_source_links(s["sources"])}</div>' if s["sources"] else "") + "</article>")
 
-    short = "".join(card(n, s) for n, s in enumerate(issue["signals"], 2))
+    short = "".join(card(n, s) for n, s in enumerate(signals, 2))
     noise = "".join(f"<li>{_rich(x['text'])}</li>" if "text" in x
                     else f"<li><strong>{H(x['topic'])}</strong> - {_rich(x['reason'])}</li>" for x in issue["noise"])
-    limits = f'<div class="note"><strong>{H(L["limits"])}</strong>{_p(issue["limits"])}</div>' if issue["limits"] else ""
-    links = ['<a href="#main">Главный сигнал</a>']
-    if issue["signals"]:
-        links.append('<a href="#signals">Еще сигналы</a>')
-    links.append('<a href="#product">Таблица фич</a>')
-    if issue["noise"]:
-        links.append('<a href="#noise">Шум</a>')
+    limits = f'<section class="part"><div class="panel" style="margin-top:0">{label(L["limits"])}{_p(issue["limits"])}</div></section>' if issue["limits"] else ""
+    body = (
+        (f'<section class="hero"><h1>{H(issue["subject"])}</h1>' if issue["subject"] != m["title"] else '<section class="hero plain">')
+        + f'{label(L["summary"])}{essence}{card_map}</section>\n{main}\n'
+        + (f'<section class="part" id="signals">{label(_signals_label(issue))}{short}</section>\n' if short else "")
+        + f'<section class="part" id="product">{label(L["table"])}{_rows_html(table, L)}</section>\n'
+        + (f'<section class="part" id="noise">{label(L["noise"])}<ul>{noise}</ul></section>\n' if noise else "")
+        + limits)
+    # Время чтения считается по словам страницы, как в письме.
+    words = len(re.findall(r"[^\W\d_]{2,}", html.unescape(re.sub(r"<[^>]+>", " ", body))))
+    minutes = max(1, round(words / READING_SPEED))
+    reading = f"{minutes} {_count(minutes, 'минута', 'минуты', 'минут')} чтения"
+    period = f"{_short_period(issue['start'], issue['end'])} {issue['end'].year}"
+    number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
     title = f"{issue['edition']} | {issue['audience']} | {issue['period_text']}"
-    main_sources = f'<div class="sources">{_source_links(m["sources"])}</div>' if m["sources"] else ""
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{H(title)}</title><meta name="description" content="{H(issue['subject'], quote=True)}"><meta name="robots" content="noindex, nofollow">
 <style>{fonts}{CSS}</style></head><body>
-<header><nav><a class="brand" href="#top">NOWATER.TECH</a><div class="links">{''.join(links)}</div></nav></header>
 <main class="wrap" id="top">
-<section class="hero"><span class="eyebrow">{H(issue['edition'].upper())} / {H(issue['audience'].upper())} / {issue['start']:%d.%m}-{issue['end']:%d.%m.%Y}</span>
-<h1>{H(issue['subject'])}</h1><span class="eyebrow">{H(L['summary'].upper())}</span><div class="lead">{_p(issue['summary'])}</div>{limits}<button id="print">Печать / PDF</button></section>
-<section class="section" id="main"><span class="eyebrow">{H(L['main'].upper())}</span>{tag(m['badge'])}<h2>{H(m['title'])}</h2><div class="cols"><div>
-<h3>{H(L['what'])}</h3>{_p(m['what'])}<h3>{H(L['why'])}</h3>{_p(m['why'])}
-<h3>{H(L['product'])}</h3>{_p(m['product'])}</div><aside>
-<div class="note"><strong>{H(L['question'])}</strong>{_p(m['question'])}</div>
-{main_sources}</aside></div></section>
-{f'<section class="section" id="signals"><span class="eyebrow">{H(_signals_label(issue).upper())}</span>{short}</section>' if short else ''}
-<section class="section" id="product"><span class="eyebrow">{H(L['table'].upper())}</span><div class="table-wrap">{_table_html(issue['table'], L)}</div></section>
-{f'<section class="section" id="noise"><span class="eyebrow">{H(L["noise"].upper())}</span><ul>{noise}</ul></section>' if noise else ''}
-<footer>{SIGNATURE} / "БЕЗ ВОДЫ" / NOWATER.TECH<br>Выпуск за {H(issue['period_text'])}</footer></main>
+<div class="top"><a class="brand" href="#top">NOWATER.TECH</a> <span>{H(issue['name'])}</span></div>
+<div class="top"><span>{H(number)}</span> <span>{H(period)}</span> <span>{H(reading)}</span></div>
+{body}
+<footer><p><strong>{SIGNATURE}</strong></p><p>NOWATER.TECH</p><p>Выпуск за {H(issue['period_text'])}</p><button id="print">Печать / PDF</button></footer></main>
 <script>document.querySelector('#print').addEventListener('click',()=>window.print())</script></body></html>
 """
 
