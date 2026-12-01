@@ -66,7 +66,7 @@ class FromDocxTest(unittest.TestCase):
         self.assertEqual(issue["table"][1]["question"], "Как прошел возврат?")
         # Подписи колонок таблицы идут на страницу словами автора.
         self.assertEqual(issue["labels"]["col_segment"], "Сегмент")
-        self.assertIn("<th>Сегмент</th>", render.page(render.check(issue)))
+        self.assertIn("<dt>Сегмент</dt>", render.page(render.check(issue)))
 
     def test_line_breaks_tabs_and_brackets_in_links_survive(self):
         tmp = Path(tempfile.mkdtemp())
