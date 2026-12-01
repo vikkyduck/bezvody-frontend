@@ -212,6 +212,29 @@ class RenderTest(unittest.TestCase):
         with self.assertRaises(render.IssueError):
             render.check(issue)
 
+    def test_page_reads_like_the_letter(self):
+        # Решение Виктории от 01.12.2026: страница в одну колонку, таблица карточками, без серого текста.
+        clean = render.check(EXAMPLE)
+        page = render.page(clean)
+        self.assertNotIn("<table", page)
+        self.assertEqual(page.count('<article class="row">'), len(EXAMPLE["table"]))
+        self.assertIn(f'<dt>{render.LABELS["col_segment"]}</dt>', page)
+        # Карта сути ведет к каждому сигналу, вопрос клиенту стоит у каждого сигнала.
+        for anchor in ("main", "signal-2", "signal-3"):
+            self.assertIn(f'<a href="#{anchor}"><span class="n">', page)
+        self.assertEqual(page.count('class="panel ask"'), 1 + len(EXAMPLE["signals"]))
+        # Три цвета текста и фон: серого на странице для экрана нет.
+        screen = page[:page.index("@media print")]
+        colors = set(c.upper() for c in re.findall(r"(?<![-\w])color:(#[0-9A-Fa-f]{6})", screen))
+        self.assertEqual(colors, {render.INK, render.ACCENT, render.BG})
+        # Тема письма стоит наверху страницы. Если она совпадает с заголовком главного сигнала, наверху сразу суть.
+        self.assertEqual(page.count("<h1>"), 1)
+        same = copy.deepcopy(EXAMPLE); same["subject"] = same["main_signal"]["title"]
+        self.assertEqual(render.page(render.check(same)).count("<h1>"), 0)
+        # Цифра недели и время чтения есть и на странице.
+        self.assertIn('<div class="figure">', page)
+        self.assertRegex(visible(page), r"\d+ минут[аы]? чтения")
+
     def test_page_keeps_sections_for_links(self):
         page = render.page(render.check(EXAMPLE))
         for anchor in ("main", "signals", "signal-2", "signal-3", "product", "noise"):
@@ -254,9 +277,11 @@ class RenderTest(unittest.TestCase):
             self.assertIn("Еще 2 сигнала недели", where)
             self.assertIn("Вопрос для разговора", where)
             self.assertNotIn(render.LABELS["question"], where)
-        self.assertIn("<strong>Вопрос для разговора</strong>", page)
-        self.assertIn("СЛАБЫЕ СИГНАЛЫ СЕЛЛЕРОВ. ВЫПУСК 6", visible(page))
-        self.assertIn(EXAMPLE["main_signal"]["badge"].upper(), visible(page))
+        # Страница оформлена тем же языком, что и письмо: подпись блока на своей строке, без прописных.
+        self.assertIn('<p class="label">Вопрос для разговора</p>', page)
+        self.assertIn("NOWATER.TECH Слабые сигналы селлеров Выпуск 6 17-23 ноября 2026", visible(page))
+        self.assertIn(f'<span class="tag">{EXAMPLE["main_signal"]["badge"]}</span>', page)
+        self.assertNotIn(render.LABELS["question"], visible(page))
         issue["labels"] = {"unknown": "Подпись"}
         with self.assertRaisesRegex(render.IssueError, "labels.unknown"):
             render.check(issue)
