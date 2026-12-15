@@ -273,52 +273,76 @@ def _human_date(day: dt.date, *, year: bool = True) -> str:
 
 # ---------- страница ----------
 
-# Страница оформлена тем же языком, что и письмо: одна колонка для чтения, три цвета текста без серого,
-# подпись блока на своей строке. Крупные заголовки набраны по правилу сайта из AGENTS.md: вес 400,
-# плотная строка, обычная разрядка. Жирным набраны подписи, плитки и вопросы. Решение Виктории от 01.12.2026: прежняя страница
-# с мелким текстом в две колонки и таблицей из пяти столбцов читалась тяжело.
+# Страница собрана по правилам страницы разбора из скилла trend-radar-web (references/page-rules.md в radar-skills),
+# их основа - два исследования Виктории за ноябрь 2026. Решение Виктории от 15.12.2026: страница, сверстанная
+# как письмо, читалась полотном текста, поэтому она вернулась к этой верстке:
+#   липкая шапка и полоса прогресса чтения на чистом CSS;
+#   первый экран - тема, суть и карта выпуска плитками разного размера, главный сигнал - большая плитка;
+#   дальше колонка чтения до 68 знаков, на компьютере слева липкое оглавление, на телефоне оно стоит перед текстом;
+#   у сигнала метка, заголовок, первый абзац крупнее, подписи блоков, цифра недели, идея для Продукта, вопрос клиенту;
+#   в конце сводная таблица карточками, шум, ограничения и нумерованный список источников.
+# Цвета сайта nowater.tech, три цвета текста без серого. Крупные заголовки по правилу сайта из AGENTS.md:
+# Manrope, вес 400, плотная строка, обычная разрядка. Подписи мелкие, прописными, с разрядкой, вес 700.
+RULE = "rgba(238,242,248,.14)"
 CSS = (
-    "*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px;-webkit-text-size-adjust:100%}"
-    "body{margin:0;background:#131417;color:#EEF2F8;font:18px/1.6 Manrope,-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif}"
-    "a{color:#E4A9CE;text-underline-offset:3px}p{margin:16px 0 0}"
-    ".wrap{max-width:776px;margin:0 auto;padding:24px 28px 72px}"
-    ".top{display:flex;justify-content:space-between;gap:16px;font-size:14px;line-height:20px}.top+.top{margin-top:8px}"
-    ".brand{color:#EEF2F8;text-decoration:none;font-weight:700;letter-spacing:.02em}"
-    ".label{margin:0;font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE}"
-    "h1{margin:56px 0 0;font-size:46px;line-height:1.08;font-weight:400}"
-    ".essence{margin:8px 0 0;font-size:22px;line-height:32px;font-weight:400}"
-    ".hero .label{margin-top:40px}.hero.plain .label{margin-top:56px}.hero.plain .essence{margin-top:12px;font-size:38px;line-height:1.1;font-weight:400}"
-    ".map{display:grid;grid-template-columns:repeat(var(--n,2),1fr);gap:8px;margin-top:32px}"
-    ".map a{display:block;background:#1A1C21;border-top:2px solid #E4A9CE;padding:16px 16px 18px;color:#EEF2F8;text-decoration:none;font-weight:700;font-size:17px;line-height:23px}"
-    ".map a .n{display:block;margin-bottom:6px;color:#E4A9CE;font-size:14px;line-height:20px}"
-    ".part{margin-top:72px}.kicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0}"
-    ".num{font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE}"
-    ".tag{display:inline-block;border:1px solid #E4A9CE;color:#E4A9CE;padding:2px 10px;font-size:13px;line-height:20px;font-weight:700}"
-    "h2{margin:12px 0 0;font-size:36px;line-height:1.1;font-weight:400}"
-    "h3{margin:8px 0 0;font-size:22px;line-height:30px;font-weight:600}"
-    "h3.label,h4.label{margin:32px 0 0;font-size:14px;line-height:20px;letter-spacing:0}h3.label+p{margin-top:8px}"
-    ".signal{margin-top:56px}.signal:first-of-type{margin-top:24px}"
-    ".figure{margin-top:32px;background:#E4A9CE;color:#131417;padding:24px}.figure .label{color:#131417}"
-    ".figure .value{margin:8px 0 0;font-size:54px;line-height:1.05;font-weight:400}"
-    ".figure .caption{margin:8px 0 0;font-weight:700}.figure p{margin:8px 0 0}"
-    ".panel{margin-top:32px;background:#1A1C21;padding:24px}.panel .label+p{margin-top:8px}"
-    ".ask{border-left:3px solid #E4A9CE}.ask p:not(.label){font-size:20px;line-height:29px;font-weight:700}.ask .label+p{margin-top:8px}"
-    ".sources{margin-top:24px;font-size:16px;line-height:24px}.sources a{display:block;margin-top:8px}"
-    ".row{margin-top:8px;background:#1A1C21;padding:24px}.label+.row{margin-top:16px}"
-    ".row h3{margin:0;font-size:20px;line-height:28px}"
-    "dl{display:grid;grid-template-columns:200px 1fr;gap:12px 24px;margin:16px 0 0}"
-    "dt{font-size:14px;line-height:20px;font-weight:700;color:#E4A9CE;padding-top:5px}dd{margin:0}"
-    "ul{margin:8px 0 0;padding-left:22px}li{margin-top:12px}li::marker{color:#E4A9CE}"
-    "footer{margin-top:72px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
-    "button{margin-top:24px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
-    "@media(max-width:640px){body{font-size:17px}.wrap{padding:20px 20px 56px}h1{margin-top:40px;font-size:34px}"
-    ".essence{font-size:20px;line-height:29px}.hero.plain .label{margin-top:40px}.hero.plain .essence{font-size:29px}"
-    ".map{grid-template-columns:repeat(2,1fr)}.map a:last-child:nth-child(odd){grid-column:1/-1}"
-    "h2{font-size:28px}h3{font-size:20px;line-height:27px}.part{margin-top:56px}"
-    ".figure,.panel,.row{padding:20px}.figure .value{font-size:44px}.ask p:not(.label){font-size:18px;line-height:26px}"
+    "*{box-sizing:border-box}html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}"
+    "body{margin:0;background:#131417;color:#EEF2F8;font:17px/1.7 Manrope,-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif}"
+    "a{color:#E4A9CE;text-underline-offset:3px}a:focus-visible{outline:2px solid #E4A9CE;outline-offset:3px}p{margin:14px 0 0}"
+    # Полоса прогресса чтения: только там, где браузер умеет анимацию по прокрутке и человек не просил меньше движения.
+    ".progress{position:fixed;top:0;left:0;right:0;height:3px;background:#E4A9CE;transform-origin:0 50%;transform:scaleX(0);z-index:20}"
+    "@supports (animation-timeline:scroll()){@media (prefers-reduced-motion:no-preference){.progress{animation:grow linear both;animation-timeline:scroll(root)}}}"
+    "@keyframes grow{to{transform:scaleX(1)}}"
+    ".top{position:sticky;top:0;z-index:10;background:#131417;border-bottom:1px solid " + RULE + "}"
+    ".top-in{max-width:1180px;margin:0 auto;padding:12px 24px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 24px;font-size:14px;line-height:20px}"
+    ".brand{color:#EEF2F8;text-decoration:none;font-weight:700;letter-spacing:.02em}.meta{display:flex;flex-wrap:wrap;gap:4px 16px}"
+    ".wrap{max-width:1180px;margin:0 auto;padding:0 24px}"
+    ".label{margin:0;font-size:12px;line-height:18px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#E4A9CE}"
+    # Первый экран: тема, суть, карта выпуска.
+    ".intro{padding:56px 0 40px}"
+    "h1{margin:16px 0 0;max-width:20ch;font-size:clamp(36px,5.6vw,68px);line-height:1.04;font-weight:400}"
+    ".intro h1+.label{margin-top:40px}"
+    ".essence{margin:10px 0 0;max-width:42ch;font-size:clamp(21px,2.4vw,28px);line-height:1.35}"
+    ".intro p:not(.label):not(.essence){max-width:62ch}"
+    # Карта выпуска. Растягивание плитки объявлено только на широком экране: на узком оно ломает правый край сетки.
+    ".bento{display:grid;grid-template-columns:1fr;gap:12px;grid-auto-rows:minmax(120px,auto);margin:0 0 64px}"
+    ".tile{display:flex;flex-direction:column;gap:10px;min-width:0;padding:20px;background:#1A1C21;border-top:2px solid #E4A9CE;color:#EEF2F8;text-decoration:none}"
+    ".tile:hover{background:#21242B}.tile .t{font-size:20px;line-height:1.2;overflow-wrap:anywhere}.tile .d{font-size:16px;line-height:1.5}"
+    ".tile .n{margin-top:auto;font-size:12px;line-height:18px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#E4A9CE}"
+    ".tile .v{font-size:48px;line-height:1.02;color:#E4A9CE}"
+    "@media (min-width:640px){.bento{grid-template-columns:repeat(4,1fr)}.tile-hero{grid-column:span 2;grid-row:span 2;padding:28px}"
+    ".tile-hero .t{font-size:32px;line-height:1.1}.tile-hero .d{font-size:17px}}"
+    ".tags{margin:12px 0 0}.tile .tags{margin:0}"
+    ".tag{display:inline-block;border:1px solid #E4A9CE;color:#E4A9CE;padding:3px 10px;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}"
+    # Оглавление и колонка чтения.
+    ".layout{display:block;padding-bottom:8px}"
+    ".toc{margin:0 0 48px;background:#1A1C21;padding:18px 20px}.toc .label{margin-bottom:6px}.toc ol{list-style:none;margin:0;padding:0}.toc li{margin:0}"
+    ".toc a{display:flex;gap:10px;padding:7px 0;color:#EEF2F8;text-decoration:none;font-size:15px;line-height:1.35}"
+    ".toc a .k{flex:0 0 24px;font-size:13px;font-weight:700;color:#E4A9CE}.toc a:hover{color:#E4A9CE}"
+    "@media (min-width:960px){.layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:56px;align-items:start}"
+    ".toc{position:sticky;top:76px;margin:0;max-height:calc(100vh - 100px);overflow:auto}}"
+    ".read{max-width:68ch;min-width:0}"
+    ".part{scroll-margin-top:84px;padding:0 0 48px;margin:0 0 48px;border-bottom:1px solid " + RULE + "}"
+    ".read>.part:last-child{border-bottom:0;margin-bottom:0}"
+    "h2{margin:12px 0 0;font-size:clamp(28px,3.4vw,40px);line-height:1.1;font-weight:400}"
+    "h3.label{margin:36px 0 0}h3.label+p{margin-top:10px}"
+    ".thesis{font-size:20px;line-height:1.55}"
+    ".figure{scroll-margin-top:84px;margin-top:32px;background:#E4A9CE;color:#131417;padding:24px}.figure .label{color:#131417}"
+    ".figure .value{margin:8px 0 0;font-size:56px;line-height:1.02}.figure .caption{margin:8px 0 0;font-weight:700}.figure p{margin:8px 0 0}"
+    ".panel{margin-top:32px;background:#1A1C21;padding:24px}.panel .label+p{margin-top:10px}"
+    ".ask{border-left:3px solid #E4A9CE}.ask p:not(.label){font-size:20px;line-height:1.45;font-weight:700}"
+    ".sources{margin-top:20px;font-size:15px;line-height:22px}.sources a{display:block;margin-top:6px}"
+    ".row{margin-top:12px;background:#1A1C21;padding:24px}.label+.row{margin-top:16px}.row h3{margin:0;font-size:20px;line-height:1.35;font-weight:600}"
+    "dl{display:grid;grid-template-columns:170px 1fr;gap:10px 20px;margin:16px 0 0}"
+    "dt{padding-top:3px;font-size:12px;line-height:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#E4A9CE}dd{margin:0}"
+    "ul,ol{margin:12px 0 0;padding-left:22px}li{margin-top:12px}li::marker{color:#E4A9CE}.src li{margin-top:8px;font-size:16px;line-height:24px}"
+    "footer{border-top:1px solid " + RULE + ";padding:24px 0 56px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
+    "button{margin-top:20px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
+    "@media (max-width:639px){body{font-size:16px}.top-in,.wrap{padding-left:20px;padding-right:20px}.top-in{font-size:13px}.intro{padding:40px 0 32px}"
+    ".thesis{font-size:18px}.figure,.panel,.row{padding:20px}.figure .value{font-size:44px}.ask p:not(.label){font-size:18px}"
     "dl{grid-template-columns:1fr;gap:4px}dt{padding-top:12px}}"
-    "@media print{button{display:none}body{background:#fff;color:#000}a,.label,.num,.tag,dt,.map a .n{color:#333}.tag{border-color:#999}"
-    ".wrap{max-width:none;padding:0}.map a,.panel,.row{background:#f5f5f5;color:#000}.figure{background:#eee}"
+    "@media print{.progress,.toc,.bento,button{display:none}.top{position:static}body{background:#fff;color:#000}"
+    "a,.label,.tag,dt,.toc a .k{color:#333}.tag{border-color:#999}.layout{display:block}.read{max-width:none}"
+    ".panel,.row{background:#f5f5f5;color:#000}.figure{background:#eee}"
     "a[href^=\"http\"]:after{content:\" (\" attr(href) \")\";font-size:9px;word-break:break-all}}"
 )
 H = html.escape
@@ -401,76 +425,131 @@ def _rows_html(rows: list[dict[str, str]], labels: dict[str, str]) -> str:
     return "".join(row(r) for r in rows)
 
 
+def _first_sentence(text: str) -> str:
+    """Первая фраза первого абзаца без ссылок: описание большой плитки карты. Слова выпуска не меняются."""
+    parts = _lines(text)
+    first = _visible(parts[0]) if parts else ""
+    found = SENTENCE_END.search(first)
+    return first[:found.end()] if found else first
+
+
+def _links(issue: dict[str, Any]) -> list[tuple[str, str]]:
+    """Источники выпуска без повторов, в порядке появления на странице: подпись и адрес."""
+    m, found = issue["main"], []
+    for text in (issue["summary"], m["what"], (issue["figure"] or {}).get("note", ""), m["why"], m["product"], m["question"]):
+        found += LINK.findall(text)
+    found += [(f'{s["title"]}, {s["date"]}', s["url"]) for s in m["sources"]]
+    for s in issue["signals"]:
+        for key in ("text", "contour", "feature"):
+            found += LINK.findall(s[key])
+        found += [(f'{x["title"]}, {x["date"]}', x["url"]) for x in s["sources"]]
+    for row in issue["table"]:
+        for key in TABLE_KEYS:
+            found += LINK.findall(row[key])
+    for item in issue["noise"]:
+        for value in item.values():
+            found += LINK.findall(value)
+    found += LINK.findall(issue["limits"])
+    seen: set[str] = set()
+    return [(title, url) for title, url in found if not (url in seen or seen.add(url))]
+
+
 def page(issue: dict[str, Any]) -> str:
     fonts = "".join(re.findall(r"@font-face\{[^}]*\}", FONTS_FROM.read_text(encoding="utf-8")))
     if not fonts:
         raise IssueError(f"в {FONTS_FROM.name} не нашлись шрифты Manrope для страницы")
-    m, L, signals, table = issue["main"], issue["labels"], issue["signals"], issue["table"]
+    m, L, signals, table, f = issue["main"], issue["labels"], issue["signals"], issue["table"], issue["figure"]
 
     def label(text: str, tag: str = "p") -> str:
         return f'<{tag} class="label">{H(text)}</{tag}>'
 
-    def kicker(n: int, name: str, badge: str) -> str:
-        return (f'<p class="kicker"><span class="num">{n:02d}</span>' + (f'<span class="num">{H(name)}</span>' if name else "")
-                + (f'<span class="tag">{H(badge)}</span>' if badge else "") + "</p>")
+    def tags(badge: str, tag: str = "p") -> str:
+        return f'<{tag} class="tags"><span class="tag">{H(badge)}</span></{tag}>' if badge else ""
+
+    def lead(text: str) -> str:
+        """Первый абзац набран крупнее: по нему читатель решает, читать ли раздел дальше."""
+        parts = _lines(text)
+        return (f'<p class="thesis">{_rich(parts[0])}</p>' if parts else "") + "".join(f"<p>{_rich(part)}</p>" for part in parts[1:])
 
     def ask(question: str) -> str:
         return f'<div class="panel ask">{label(L["question"])}{_p(question)}</div>' if question else ""
 
-    # Суть: первый абзац вывода набран крупнее, остальные обычным текстом.
-    lead = _lines(issue["summary"])
-    essence = f'<p class="essence">{_rich(lead[0])}</p>' + "".join(f"<p>{_rich(part)}</p>" for part in lead[1:])
-    # Карта сути работает как оглавление: плитка ведет к своему сигналу.
-    tiles = [("main", 1, m["short"] or m["title"])] + [(f"signal-{n}", n, s["short"] or s["title"]) for n, s in enumerate(signals, 2)]
-    card_map = (f'<nav class="map" style="--n:{min(len(tiles), 4)}">'
-                + "".join(f'<a href="#{anchor}"><span class="n">{n:02d}</span>{_typo(text)}</a>' for anchor, n, text in tiles) + "</nav>")
+    def sources(items: list[dict[str, str]]) -> str:
+        return f'<div class="sources">{_source_links(items)}</div>' if items else ""
+
+    # Первый экран: тема письма, суть, карта выпуска.
+    summary = _lines(issue["summary"])
+    number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
+    period = f"{_short_period(issue['start'], issue['end'])} {issue['end'].year}"
+    intro = ('<div class="intro">' + label(" · ".join(x for x in (number, period) if x))
+             + f'<h1>{_typo(issue["subject"], tail=True)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
+             + "".join(f"<p>{_rich(part)}</p>" for part in summary[1:]) + "</div>")
+
+    def tile(anchor: str, kind: str, inner: str) -> str:
+        return f'<a class="tile{kind}" href="#{anchor}">{inner}</a>'
+
+    tiles = [tile("main", " tile-hero", tags(m["badge"], "span") + f'<span class="t">{_typo(m["title"])}</span>'
+                  f'<span class="d">{_typo(_first_sentence(m["why"]))}</span><span class="n">{H(L["main"])}</span>')]
+    tiles += [tile(f"signal-{n}", "", tags(s["badge"], "span") + f'<span class="t">{_typo(s["title"])}</span><span class="n">{n:02d}</span>')
+              for n, s in enumerate(signals, 2)]
+    if f:
+        tiles.append(tile("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
+                          f'<span class="d">{_typo(f["caption"])}</span><span class="n">{H(L["figure"])}</span>'))
+    if len(tiles) % 2 == 0:  # малых плиток нечетное число: последний ряд дополняет плитка сводной таблицы
+        tiles.append(tile("product", "", f'<span class="t">{_typo(L["table"])}</span>'))
+    bento = '<nav class="bento" aria-label="Карта выпуска">' + "".join(tiles) + "</nav>"
 
     figure = ""
-    if issue["figure"]:
-        f = issue["figure"]
-        figure = (f'<div class="figure">{label(L["figure"])}<p class="value">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
+    if f:
+        figure = (f'<div class="figure" id="figure">{label(L["figure"])}<p class="value">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
                   f'<p class="caption">{_typo(f["caption"])}</p>' + (_p(f["note"]) if f["note"] else "") + "</div>")
-    main_sources = f'<div class="sources">{_source_links(m["sources"])}</div>' if m["sources"] else ""
-    main = (f'<section class="part" id="main">{kicker(1, L["main"], m["badge"])}<h2>{H(m["title"])}</h2>'
-            f'{label(L["what"], "h3")}{_p(m["what"])}{figure}{label(L["why"], "h3")}{_p(m["why"])}'
-            f'<div class="panel" id="idea">{label(L["product"])}{_p(m["product"])}</div>{ask(m["question"])}{main_sources}</section>')
+    main = (f'<section class="part" id="main">{label("01 · " + L["main"])}{tags(m["badge"])}<h2>{_typo(m["title"], tail=True)}</h2>'
+            f'{label(L["what"], "h3")}{lead(m["what"])}{figure}{label(L["why"], "h3")}{_p(m["why"])}'
+            f'<div class="panel" id="idea">{label(L["product"])}{_p(m["product"])}</div>{ask(m["question"])}{sources(m["sources"])}</section>')
 
     # Вопрос клиенту у сигнала: свой или из строки таблицы с тем же номером, как в письме.
     rows = table if len(table) == 1 + len(signals) else None
 
-    def card(n: int, s: dict[str, Any]) -> str:
+    def signal(n: int, s: dict[str, Any]) -> str:
         extra = " ".join(f"<strong>{H(L[name])}:</strong> {_rich(s[key])}."
                          for key, name in (("contour", "col_contour"), ("feature", "col_feature")) if s[key])
         question = s["question"] or (rows[n - 1]["question"] if rows else "")
-        return (f'<article class="signal" id="signal-{n}">{kicker(n, "", s["badge"])}<h3>{H(s["title"])}</h3>{_p(s["text"])}'
-                + (f"<p>{extra}</p>" if extra else "") + ask(question)
-                + (f'<div class="sources">{_source_links(s["sources"])}</div>' if s["sources"] else "") + "</article>")
+        kick = f"{n:02d} · {s['short']}" if s["short"] else f"{n:02d}"
+        return (f'<section class="part" id="signal-{n}">{label(kick)}{tags(s["badge"])}<h2>{_typo(s["title"], tail=True)}</h2>{lead(s["text"])}'
+                + (f"<p>{extra}</p>" if extra else "") + ask(question) + sources(s["sources"]) + "</section>")
 
-    short = "".join(card(n, s) for n, s in enumerate(signals, 2))
     noise = "".join(f"<li>{_rich(x['text'])}</li>" if "text" in x
                     else f"<li><strong>{H(x['topic'])}</strong> - {_rich(x['reason'])}</li>" for x in issue["noise"])
-    limits = f'<section class="part"><div class="panel" style="margin-top:0">{label(L["limits"])}{_p(issue["limits"])}</div></section>' if issue["limits"] else ""
-    body = (
-        (f'<section class="hero"><h1>{H(issue["subject"])}</h1>' if issue["subject"] != m["title"] else '<section class="hero plain">')
-        + f'{label(L["summary"])}{essence}{card_map}</section>\n{main}\n'
-        + (f'<section class="part" id="signals">{label(_signals_label(issue))}{short}</section>\n' if short else "")
-        + f'<section class="part" id="product">{label(L["table"])}{_rows_html(table, L)}</section>\n'
-        + (f'<section class="part" id="noise">{label(L["noise"])}<ul>{noise}</ul></section>\n' if noise else "")
-        + limits)
-    # Время чтения считается по словам страницы, как в письме.
-    words = len(re.findall(r"[^\W\d_]{2,}", html.unescape(re.sub(r"<[^>]+>", " ", body))))
+    links = _links(issue)
+    read = (main + '<div id="signals">' + "".join(signal(n, s) for n, s in enumerate(signals, 2)) + "</div>"
+            + f'<section class="part" id="product">{label(L["table"])}{_rows_html(table, L)}</section>'
+            + (f'<section class="part" id="noise">{label(L["noise"])}<ul>{noise}</ul></section>' if noise else "")
+            + (f'<section class="part" id="limits">{label(L["limits"])}{_p(issue["limits"])}</section>' if issue["limits"] else "")
+            + (f'<section class="part" id="sources">{label("Источники")}<ol class="src">'
+               + "".join(f'<li><a href="{H(url, quote=True)}" target="_blank" rel="noopener noreferrer">{_typo(title)}</a></li>' for title, url in links)
+               + "</ol></section>" if links else ""))
+
+    toc = [("main", "01", m["title"])] + [(f"signal-{n}", f"{n:02d}", s["title"]) for n, s in enumerate(signals, 2)]
+    toc += [("product", "", L["table"])] + ([("noise", "", L["noise"])] if noise else [])
+    toc += ([("limits", "", L["limits"])] if issue["limits"] else []) + ([("sources", "", "Источники")] if links else [])
+    nav = ('<nav class="toc" aria-label="Содержание">' + label("Содержание") + "<ol>"
+           + "".join(f'<li><a href="#{anchor}"><span class="k">{n}</span><span>{_typo(text)}</span></a></li>' for anchor, n, text in toc) + "</ol></nav>")
+
+    # Время чтения считается по словам выпуска на странице, без карты и оглавления.
+    words = len(re.findall(r"[^\W\d_]{2,}", html.unescape(re.sub(r"<[^>]+>", " ", intro + read))))
     minutes = max(1, round(words / READING_SPEED))
     reading = f"{minutes} {_count(minutes, 'минута', 'минуты', 'минут')} чтения"
-    period = f"{_short_period(issue['start'], issue['end'])} {issue['end'].year}"
-    number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
+    meta = " ".join(f"<span>{H(x)}</span>" for x in (issue["name"], number, period, reading) if x)
     title = f"{issue['edition']} | {issue['audience']} | {issue['period_text']}"
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{H(title)}</title><meta name="description" content="{H(issue['subject'], quote=True)}"><meta name="robots" content="noindex, nofollow">
 <style>{fonts}{CSS}</style></head><body>
+<div class="progress" aria-hidden="true"></div>
+<header class="top"><div class="top-in"><a class="brand" href="#top">NOWATER.TECH</a> <span class="meta">{meta}</span></div></header>
 <main class="wrap" id="top">
-<div class="top"><a class="brand" href="#top">NOWATER.TECH</a> <span>{H(issue['name'])}</span></div>
-<div class="top"><span>{H(number)}</span> <span>{H(period)}</span> <span>{H(reading)}</span></div>
-{body}
+{intro}
+{bento}
+<div class="layout">{nav}<article class="read">{read}</article></div>
 <footer><p><strong>{SIGNATURE}</strong></p><p>NOWATER.TECH</p><p>Выпуск за {H(issue['period_text'])}</p><button id="print">Печать / PDF</button></footer></main>
 <script>document.querySelector('#print').addEventListener('click',()=>window.print())</script></body></html>
 """
