@@ -212,27 +212,44 @@ class RenderTest(unittest.TestCase):
         with self.assertRaises(render.IssueError):
             render.check(issue)
 
-    def test_page_reads_like_the_letter(self):
-        # Решение Виктории от 01.12.2026: страница в одну колонку, таблица карточками, без серого текста.
+    def test_page_follows_the_page_rules(self):
+        # Решение Виктории от 15.12.2026: страница сверстана по правилам страницы разбора из скилла trend-radar-web
+        # (исследования ноября 2026): карта выпуска плитками, липкое оглавление, колонка чтения, источники списком.
         clean = render.check(EXAMPLE)
         page = render.page(clean)
+        # Первый экран: один главный заголовок, суть, карта выпуска. Главный сигнал - большая плитка.
+        self.assertEqual(page.count("<h1>"), 1)
+        same = copy.deepcopy(EXAMPLE); same["subject"] = same["main_signal"]["title"]
+        self.assertEqual(render.page(render.check(same)).count("<h1>"), 1)
+        self.assertIn('<a class="tile tile-hero" href="#main">', page)
+        for n in range(2, 2 + len(EXAMPLE["signals"])):
+            self.assertIn(f'<a class="tile" href="#signal-{n}">', page)
+        self.assertIn('<a class="tile tile-figure" href="#figure">', page)
+        # Плитка растягивается на две колонки только на широком экране: на узком это ломает правый край сетки.
+        css = page[page.index("<style>"):page.index("</style>")]
+        self.assertNotIn("span 2", css[:css.index("@media (min-width:640px)")])
+        # Оглавление ведет к каждому разделу, номер пункта не задевает слова заголовка, колонка чтения до 68 знаков.
+        for anchor in ("main", "signal-2", "signal-3", "product", "noise", "sources"):
+            self.assertIn(f'<li><a href="#{anchor}"><span class="k">', page)
+        self.assertNotIn(".toc a span{", css)
+        self.assertIn(".read{max-width:68ch", css)
+        # Полоса прогресса чтения - только если браузер умеет и человек не просил меньше движения.
+        self.assertIn("@supports (animation-timeline:scroll()){@media (prefers-reduced-motion:no-preference)", css)
+        # Сводная таблица карточками, вопрос клиенту у каждого сигнала, источники нумерованным списком без повторов.
         self.assertNotIn("<table", page)
         self.assertEqual(page.count('<article class="row">'), len(EXAMPLE["table"]))
         self.assertIn(f'<dt>{render.LABELS["col_segment"]}</dt>', page)
-        # Карта сути ведет к каждому сигналу, вопрос клиенту стоит у каждого сигнала.
-        for anchor in ("main", "signal-2", "signal-3"):
-            self.assertIn(f'<a href="#{anchor}"><span class="n">', page)
         self.assertEqual(page.count('class="panel ask"'), 1 + len(EXAMPLE["signals"]))
+        sources = page[page.index('<ol class="src">'):]
+        hrefs = re.findall(r'href="([^"]+)"', sources[:sources.index("</ol>")])
+        self.assertEqual(len(hrefs), len(set(hrefs)))
+        self.assertIn("https://example.com/source", hrefs)
         # Три цвета текста и фон: серого на странице для экрана нет.
         screen = page[:page.index("@media print")]
         colors = set(c.upper() for c in re.findall(r"(?<![-\w])color:(#[0-9A-Fa-f]{6})", screen))
         self.assertEqual(colors, {render.INK, render.ACCENT, render.BG})
-        # Тема письма стоит наверху страницы. Если она совпадает с заголовком главного сигнала, наверху сразу суть.
-        self.assertEqual(page.count("<h1>"), 1)
-        same = copy.deepcopy(EXAMPLE); same["subject"] = same["main_signal"]["title"]
-        self.assertEqual(render.page(render.check(same)).count("<h1>"), 0)
         # Цифра недели и время чтения есть и на странице.
-        self.assertIn('<div class="figure">', page)
+        self.assertIn('<div class="figure" id="figure">', page)
         self.assertRegex(visible(page), r"\d+ минут[аы]? чтения")
 
     def test_page_keeps_sections_for_links(self):
@@ -277,7 +294,7 @@ class RenderTest(unittest.TestCase):
             self.assertIn("Еще 2 сигнала недели", where)
             self.assertIn("Вопрос для разговора", where)
             self.assertNotIn(render.LABELS["question"], where)
-        # Страница оформлена тем же языком, что и письмо: подпись блока на своей строке, без прописных.
+        # Подпись блока стоит на своей строке. Прописными ее делает только оформление, слова в разметке те же.
         self.assertIn('<p class="label">Вопрос для разговора</p>', page)
         self.assertIn("NOWATER.TECH Слабые сигналы селлеров Выпуск 6 17-23 ноября 2026", visible(page))
         self.assertIn(f'<span class="tag">{EXAMPLE["main_signal"]["badge"]}</span>', page)
