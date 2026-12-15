@@ -39,8 +39,8 @@ jump=no
 while [[ $1 == -* ]]; do [[ $1 == -J ]] && jump=yes; shift 2; done
 shift  # адрес сервера
 echo "$jump $*" >> "$FAKE_STATE/ssh.log"
-if [[ $jump == no && ${FAKE_DIRECT:-ok} == fail ]]; then exit 255; fi
-if [[ $jump == yes && ${FAKE_JUMP:-ok} == fail ]]; then exit 255; fi
+if [[ $jump == no && ${FAKE_DIRECT:-ok} == fail ]]; then echo "ssh: напрямую время вышло" >&2; exit 255; fi
+if [[ $jump == yes && ${FAKE_JUMP:-ok} == fail ]]; then echo "ssh: запасной путь закрыт" >&2; exit 255; fi
 exec "$@"
 """
 
@@ -131,6 +131,8 @@ class SmallPacketsTest(unittest.TestCase):
         done = self.run_script("setup-pmtu.sh", FAKE_DIRECT="fail", FAKE_JUMP="fail")
         self.assertEqual(done.returncode, 1)
         self.assertIn("Пришлите этот вывод в чат", done.stderr)
+        self.assertIn("напрямую: ssh: напрямую время вышло", done.stderr)
+        self.assertIn("запасной путь: ssh: запасной путь закрыт", done.stderr)
         self.assertEqual(self.value("tcp_mtu_probing"), "0")
 
     def test_setup_only_from_main_but_status_from_anywhere(self):

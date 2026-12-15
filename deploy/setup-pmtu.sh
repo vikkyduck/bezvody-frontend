@@ -50,11 +50,13 @@ SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15)
 if [[ -n "${BV_JUMP:-}" ]]; then
   SSH+=(-J "$JUMP")
   echo "    через $JUMP"
-elif ! "${SSH[@]}" "$SERVER" true 2>/dev/null; then
+elif ! direct_error=$("${SSH[@]}" "$SERVER" true 2>&1); then
   echo "    напрямую не получилось, пробую через $JUMP"
   SSH+=(-J "$JUMP")
-  if ! "${SSH[@]}" "$SERVER" true; then
+  if ! jump_error=$("${SSH[@]}" "$SERVER" true 2>&1); then
     echo 'До сервера не достучаться ни напрямую, ни через запасной путь. Пришлите этот вывод в чат.' >&2
+    echo "    напрямую: ${direct_error:-без сообщения}" >&2
+    echo "    запасной путь: ${jump_error:-без сообщения}" >&2
     exit 1
   fi
 fi
