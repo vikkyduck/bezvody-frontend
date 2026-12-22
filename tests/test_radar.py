@@ -380,12 +380,14 @@ class RenderTest(unittest.TestCase):
 class FakeMail:
     def __init__(self, fail: Exception | None = None):
         self.sent: list[tuple[list[str], str]] = []
+        self.letters: list = []
         self.fail = fail
 
     def __call__(self, settings, message, to):
         if self.fail:
             raise self.fail
         self.sent.append((to, message["To"]))
+        self.letters.append(message)
 
 
 class GatewayTest(unittest.TestCase):
@@ -412,12 +414,33 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("vu@example.com", self.run_gateway("test 17.11-23.11.26", self.letter, mail))
         self.assertEqual(mail.sent[-1][0], ["vu@example.com"])
         self.assertIn("адресатам: 2", self.run_gateway("send 17.11-23.11.26", self.letter, mail))
-        self.assertEqual(mail.sent[-1], (["a@example.com", "b@example.com", "vu@example.com"], "a@example.com, b@example.com"))
+        self.assertEqual(mail.sent[-1], (["a@example.com", "b@example.com", "vu@example.com"], "vu@example.com"))
         with self.assertRaisesRegex(gateway.GatewayError, "уже отправлено"):
             self.run_gateway("send 17.11-23.11.26", self.letter, mail)
         with self.assertRaisesRegex(gateway.GatewayError, "после отправки"):
             self.run_gateway("publish 17.11-23.11.26", self.page)
         self.assertIn("письмо адресатам: ", self.run_gateway("status 17.11-23.11.26"))
+
+    def test_recipients_do_not_see_each_other(self):
+        """Решение Виктории от 22.12.2026: все адресаты в скрытой копии."""
+        mail = FakeMail()
+        self.run_gateway("publish 17.11-23.11.26", self.page)
+        self.run_gateway("test 17.11-23.11.26", self.letter, mail)
+        self.assertIn("все в скрытой копии", self.run_gateway("send 17.11-23.11.26", self.letter, mail))
+        control, letter = mail.letters
+        # Письмо доставляется всем адресатам и отправителю, но в самом письме адресов получателей нет.
+        self.assertEqual(mail.sent[-1][0], ["a@example.com", "b@example.com", "vu@example.com"])
+        self.assertEqual(letter["To"], "vu@example.com")
+        self.assertIsNone(letter["Cc"])
+        self.assertIsNone(letter["Bcc"])
+        for address in ("a@example.com", "b@example.com"):
+            self.assertNotIn(address, letter.as_string())
+        # Контрольная копия отличается от письма адресатам только датой и номером письма.
+        for header in ("From", "To", "Subject"):
+            self.assertEqual(control[header], letter[header])
+        self.assertEqual(sorted(control.keys()), sorted(letter.keys()))
+        self.assertEqual(control.get_body(("html",)).get_content(), letter.get_body(("html",)).get_content())
+        self.assertEqual(control.get_body(("plain",)).get_content(), letter.get_body(("plain",)).get_content())
 
     def test_send_needs_the_same_letter_as_control_copy(self):
         self.run_gateway("publish 17.11-23.11.26", self.page)

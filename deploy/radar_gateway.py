@@ -16,6 +16,9 @@
 периода не перезаписывается, а второе письмо не уходит. Если отправка прервалась и неясно,
 ушло ли письмо, send не повторяется сам: сначала нужно посмотреть ящик (как снять отметку -
 radar/README.md).
+
+Все адресаты получают письмо скрытой копией (решение Виктории от 22.12.2026): в поле "Кому"
+стоит адрес отправителя, адресов друг друга адресаты не видят.
 """
 
 from __future__ import annotations
@@ -131,10 +134,12 @@ def letter(raw: bytes, period: str) -> tuple[dict, str]:
     return data, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def message(mail: dict, data: dict, to: list[str]) -> EmailMessage:
+def message(mail: dict, data: dict) -> EmailMessage:
+    """В поле "Кому" всегда отправитель. Адресов получателей в письме нет: кому его доставить,
+    шлюз называет почтовому серверу отдельно, поэтому адресаты идут скрытой копией."""
     msg = EmailMessage()
     msg["From"] = formataddr((mail.get("name") or "", mail["from"]))
-    msg["To"] = ", ".join(to)
+    msg["To"] = mail["from"]
     msg["Subject"] = data["subject"]
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=mail["from"].rsplit("@", 1)[1])
@@ -195,7 +200,7 @@ def run(command: str, stdin: BinaryIO, paths: Paths, send: Sender = smtp_send) -
         mail, recipients = settings(paths)
 
         if action == "test":
-            send(mail, message(mail, data, [mail["from"]]), [mail["from"]])
+            send(mail, message(mail, data), [mail["from"]])
             write_atomic(paths.mark(period, "test"), digest.encode(), 0o600)
             log(paths, action="test", period=period, sha256=digest, to=mail["from"])
             return f"контрольная копия отправлена на {mail['from']}"
@@ -208,16 +213,17 @@ def run(command: str, stdin: BinaryIO, paths: Paths, send: Sender = smtp_send) -
         if not tested.exists() or tested.read_text().strip() != digest:
             raise GatewayError("это письмо еще не уходило контрольной копией. Сначала test, потом согласование, потом send")
         write_atomic(sending, digest.encode(), 0o600)
-        # Копия отправителю скрытая: так у Виктории в ящике остается письмо в том виде, в каком его получили.
+        # Адресаты и Виктория получают одно и то же письмо: у нее в ящике оно в том виде, в каком его получили.
+        # Адресаты идут скрытой копией и адресов друг друга не видят.
         try:
-            send(mail, message(mail, data, recipients), recipients + [mail["from"]])
+            send(mail, message(mail, data), recipients + [mail["from"]])
         except NotSent:
             sending.unlink()
             raise
         write_atomic(sent, digest.encode(), 0o600)
         sending.unlink()
         log(paths, action="send", period=period, sha256=digest, recipients=len(recipients))
-        return f"письмо отправлено адресатам: {len(recipients)}, копия на {mail['from']}"
+        return f"письмо отправлено адресатам: {len(recipients)}, все в скрытой копии, копия на {mail['from']}"
 
 
 def main() -> int:
