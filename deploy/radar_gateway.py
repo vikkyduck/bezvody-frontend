@@ -19,6 +19,9 @@ radar/README.md).
 
 Все адресаты получают письмо скрытой копией (решение Виктории от 22.12.2026): в поле "Кому"
 стоит адрес отправителя, адресов друг друга адресаты не видят.
+
+Если почтовый сервер принял не все адреса, ответ send называет только числа. Сами адреса и ответ
+сервера по каждому остаются в журнале шлюза на сервере: адреса адресатов - личные данные.
 """
 
 from __future__ import annotations
@@ -45,12 +48,23 @@ MAX_PAGE = 8 * 1024 * 1024
 MAX_MAIL = 2 * 1024 * 1024
 
 
+# Адрес, который не принял почтовый сервер, и ответ сервера: код и текст.
+Refused = dict[str, tuple[int, bytes]]
+
+
 class GatewayError(Exception):
     """Команда не выполнена. Текст понятен человеку."""
 
 
 class NotSent(GatewayError):
-    """Письмо точно не ушло: почта отказала до передачи письма. Отправку можно повторить."""
+    """Письмо точно не ушло: почта отказала до передачи письма. Отправку можно повторить.
+
+    refused - адреса, которые не принял почтовый сервер, с его ответом. В текст ошибки они не
+    попадают: шлюз пишет их только в свой журнал."""
+
+    def __init__(self, text: str, refused: Refused | None = None):
+        super().__init__(text)
+        self.refused: Refused = refused or {}
 
 
 @dataclass(frozen=True)
@@ -66,10 +80,12 @@ class Paths:
         return self.state / f"{period}.{kind}"
 
 
-Sender = Callable[[dict, EmailMessage, list[str]], None]
+Sender = Callable[[dict, EmailMessage, list[str]], Refused]
 
 
-def smtp_send(settings: dict, message: EmailMessage, to: list[str]) -> None:
+def smtp_send(settings: dict, message: EmailMessage, to: list[str]) -> Refused:
+    """Возвращает адреса, которые почтовый сервер не принял. Пустой словарь - приняты все.
+    Если сервер не принял ни одного адреса, письмо не передается и функция бросает NotSent."""
     host, port = settings["host"], int(settings.get("port", 465))
     context = ssl.create_default_context()
     try:
@@ -86,8 +102,10 @@ def smtp_send(settings: dict, message: EmailMessage, to: list[str]) -> None:
         except smtplib.SMTPException as error:
             raise NotSent("почтовый сервер не принял логин или пароль приложения") from error
         try:
-            server.send_message(message, to_addrs=to)
-        except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused) as error:
+            return server.send_message(message, to_addrs=to)
+        except smtplib.SMTPRecipientsRefused as error:
+            raise NotSent("почтовый сервер не принял ни одного адреса получателя", error.recipients) from error
+        except smtplib.SMTPSenderRefused as error:
             raise NotSent(f"почтовый сервер отказался принять письмо: {error}") from error
         except (smtplib.SMTPException, OSError) as error:
             raise GatewayError(f"письмо передавалось, но почтовый сервер оборвал разговор: {error}") from error
@@ -164,6 +182,14 @@ def log(paths: Paths, **entry: object) -> None:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def replies(refused: Refused) -> dict[str, str]:
+    """Отказанные адреса для журнала: адрес и ответ почтового сервера одной строкой."""
+    return {
+        address: f"{code} {text.decode('utf-8', 'replace') if isinstance(text, bytes) else text}"
+        for address, (code, text) in refused.items()
+    }
+
+
 def run(command: str, stdin: BinaryIO, paths: Paths, send: Sender = smtp_send) -> str:
     words = command.split()
     if len(words) != 2 or words[0] not in ("publish", "test", "send", "status") or not PERIOD.fullmatch(words[1]):
@@ -200,7 +226,13 @@ def run(command: str, stdin: BinaryIO, paths: Paths, send: Sender = smtp_send) -
         mail, recipients = settings(paths)
 
         if action == "test":
-            send(mail, message(mail, data), [mail["from"]])
+            # Получатель один - сам отправитель, поэтому ответ сервера можно показать: чужих адресов в нем нет.
+            try:
+                send(mail, message(mail, data), [mail["from"]])
+            except NotSent as error:
+                if error.refused:
+                    raise NotSent(f"{error}: {', '.join(replies(error.refused).values())}") from error
+                raise
             write_atomic(paths.mark(period, "test"), digest.encode(), 0o600)
             log(paths, action="test", period=period, sha256=digest, to=mail["from"])
             return f"контрольная копия отправлена на {mail['from']}"
@@ -215,15 +247,35 @@ def run(command: str, stdin: BinaryIO, paths: Paths, send: Sender = smtp_send) -
         write_atomic(sending, digest.encode(), 0o600)
         # Адресаты и Виктория получают одно и то же письмо: у нее в ящике оно в том виде, в каком его получили.
         # Адресаты идут скрытой копией и адресов друг друга не видят.
+        where = "Адреса и ответ почтового сервера по каждому записаны в журнале шлюза на сервере"
         try:
-            send(mail, message(mail, data), recipients + [mail["from"]])
-        except NotSent:
+            refused = send(mail, message(mail, data), recipients + [mail["from"]]) or {}
+        except NotSent as error:
             sending.unlink()
+            if error.refused:
+                log(paths, action="send-refused", period=period, sha256=digest, recipients=len(recipients),
+                    accepted=0, refused=len(recipients), refused_addresses=replies(error.refused))
+                raise NotSent(f"{error}. Письмо никому не ушло, после исправления адресов отправку можно повторить. {where}") from error
             raise
+        rejected = [address for address in recipients if address in refused]
+        accepted = len(recipients) - len(rejected)
+        own_copy = mail["from"] not in refused
+        # Период помечается отправленным, даже если адресатов принято мало или ни одного: письмо уже ушло,
+        # а наблюдатель повторяет неудачный send сам, и повтор дал бы принятым адресам второе письмо.
         write_atomic(sent, digest.encode(), 0o600)
         sending.unlink()
-        log(paths, action="send", period=period, sha256=digest, recipients=len(recipients))
-        return f"письмо отправлено адресатам: {len(recipients)}, все в скрытой копии, копия на {mail['from']}"
+        log(paths, action="send", period=period, sha256=digest, recipients=len(recipients),
+            accepted=accepted, refused=len(rejected), refused_addresses=replies(refused), sender_copy=own_copy)
+        copy = f"копия на {mail['from']}" if own_copy else (
+            f"вашу копию на {mail['from']} почтовый сервер не принял: в вашем ящике этого письма не будет"
+        )
+        if not rejected:
+            return f"письмо отправлено адресатам: {len(recipients)}, все в скрытой копии, {copy}"
+        return (
+            f"письмо отправлено адресатам: {accepted} из {len(recipients)}, все в скрытой копии, "
+            f"почтовый сервер не принял: {len(rejected)}, {copy}. "
+            f"{where}. Тем, кого сервер не принял, письмо нужно дослать вручную"
+        )
 
 
 def main() -> int:
