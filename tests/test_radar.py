@@ -153,6 +153,84 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("&nbsp;", letter["text"])
         self.assertNotIn("\u00a0", letter["text"])
 
+    def test_typograph_keeps_the_dash_with_the_word_before_it(self):
+        # Тире в выпуске записано как дефис с пробелами. Строка с него не начинается: пробел перед тире
+        # неразрывный, пробел после него обычный, поэтому строка переносится только после тире.
+        self.assertEqual(render._typo("довод для покупателя - Etsy закрепила право"),
+                         "довод для&nbsp;покупателя&nbsp;- Etsy закрепила право")
+        self.assertEqual(render._typo("раз - два - три"), "раз&nbsp;- два&nbsp;- три")
+        # Дефис без пробелов - не тире: диапазон чисел, слово с дефисом и минус перед числом остаются как были.
+        self.assertEqual(render._typo("14-20 декабря"), "14-20&nbsp;декабря")
+        self.assertEqual(render._typo("6-8 фунтов"), "6-8&nbsp;фунтов")
+        self.assertEqual(render._typo("мороз -5 градусов"), "мороз -5&nbsp;градусов")
+        self.assertEqual(render._typo("Допуск ИИ-агентов - риск"),
+                         'Допуск <span style="white-space:nowrap;">ИИ-агентов</span>&nbsp;- риск')
+        # Перед дефисом в начале строки слова нет, дефис в конце строки стоит не между пробелами: оба как были.
+        self.assertEqual(render._typo("- пункт списка"), "- пункт списка")
+        self.assertEqual(render._typo("слово -"), "слово -")
+        # Связку длиннее 16 знаков типограф не собирает: в строку заголовка на телефоне 320 px она не поместится,
+        # и письмо станет шире экрана. Длина считается вместе с предлогом, который уже привязан к слову.
+        self.assertEqual(render._typo("довод для покупателей - Etsy"), "довод для&nbsp;покупателей - Etsy")
+        self.assertEqual(render._typo("продавцы профессиональные - нет"), "продавцы профессиональные - нет")
+        # В абзаце строка длиннее строки заголовка: там связка с тире может быть до 20 знаков.
+        self.assertEqual(render._rich("Продвижение и автоматизация - аналитика спроса"),
+                         "Продвижение и&nbsp;автоматизация&nbsp;- аналитика спроса")
+        self.assertEqual(render._rich("запросы с 15.10 по 14.11.2026 - это рост"),
+                         "запросы с&nbsp;15.10&nbsp;по&nbsp;14.11.2026 - это рост")
+        # Там, где строка короче строки заголовка, правило отключается.
+        self.assertEqual(render._typo("30 ноября - 6 декабря", dash=0), "30&nbsp;ноября - 6&nbsp;декабря")
+        # Два последних слова строки считаются вместе с тире: короткая связка стоит целиком, длинная делится после тире.
+        self.assertEqual(render._typo("Цена - итог", tail=True), "Цена&nbsp;-&nbsp;итог")
+        self.assertEqual(render._typo("Возврат - не убыток", tail=True), "Возврат&nbsp;- не&nbsp;убыток")
+        # Тире, которое не привязано к слову перед ним, не привязывается и к слову после: иначе строка с него начнется.
+        self.assertEqual(render._typo("продавцы профессиональные - нет", tail=True), "продавцы профессиональные - нет")
+        # Тире после ссылки остается со ссылкой, тире перед ссылкой - со словом перед ним.
+        linked = render._rich("По данным [обзора](https://example.com/a-b) - это рост, а итог - [в таблице](https://example.com/c).")
+        self.assertIn(">обзора</a>&nbsp;- это рост, а&nbsp;итог&nbsp;- <a ", linked)
+        self.assertIn('href="https://example.com/a-b"', linked)
+        # Слово перед тире считается целиком, даже если оно началось в ссылке: скобка после ссылки - его часть.
+        closed = render._rich("Рост заметен ([обзор площадки, 16.12.2026](https://example.com/a)) - это видно по тарифам.")
+        self.assertIn(">обзор площадки, 16.12.2026</a>)&nbsp;- это видно", closed)
+        long = render._rich("Данные [marketplacepulse.example.com](https://marketplacepulse.example.com) - за квартал.")
+        self.assertIn(">marketplacepulse.example.com</a> - за&nbsp;квартал.", long)
+
+    def test_dash_rule_in_the_letter_and_on_the_page(self):
+        issue = copy.deepcopy(EXAMPLE)
+        issue["period"] = {"start": "2026-11-30", "end": "2026-12-06"}
+        issue["subject"] = "Довод покупателя - у площадки"
+        issue["summary"] = "ИИ забирает у продавца довод для покупателя - Etsy закрепила право учить модели на фото магазинов"
+        issue["main_signal"]["title"] = "Etsy учит модели на фото продавцов - без их согласия"
+        issue["main_signal"]["why"] = "Затронуты продвижение и автоматизация - два контура, где продавец платит за результат."
+        issue["main_signal"]["short"] = "Довод - охват"
+        issue["figure"]["caption"] = "активных продавцов Etsy - за третий квартал"
+        clean = render.check(issue)
+        letter, page = render.mail(clean), render.page(clean)
+        # Письмо: суть, заголовок, абзац и подпись цифры недели.
+        self.assertRegex(letter["html"], r"font-size:26px[^>]*>ИИ забирает у&nbsp;продавца довод для&nbsp;покупателя&nbsp;- Etsy закрепила")
+        self.assertIn("на&nbsp;фото продавцов&nbsp;- без&nbsp;их&nbsp;согласия</h1>", letter["html"])
+        self.assertIn(">Затронуты продвижение и&nbsp;автоматизация&nbsp;- два контура,", letter["html"])
+        self.assertIn(">активных продавцов Etsy&nbsp;- за&nbsp;третий квартал</p>", letter["html"])
+        # В шапке письма и в плитке карты сути тире не привязано: связка в эти ячейки на телефоне 320 px не помещается.
+        self.assertRegex(letter["html"], r'<td width="100%" align="center" valign="top"[^>]*>30&nbsp;ноября - 6&nbsp;декабря</td>')
+        self.assertIn(">Довод - охват</p>", letter["html"])
+        # Слова письма те же, в текстовой версии неразрывных пробелов нет.
+        self.assertIn("довод для покупателя - Etsy закрепила право", visible(letter["html"]))
+        self.assertIn("довод для покупателя - Etsy закрепила право", letter["text"])
+        self.assertNotIn("\u00a0", letter["text"])
+        # Страница: главный заголовок, суть, абзац, цифра недели, список шума.
+        self.assertIn("<h1>Довод покупателя&nbsp;- у&nbsp;площадки</h1>", page)
+        self.assertIn('<p class="essence">ИИ забирает у&nbsp;продавца довод для&nbsp;покупателя&nbsp;- Etsy закрепила', page)
+        self.assertIn("<p>Затронуты продвижение и&nbsp;автоматизация&nbsp;- два контура,", page)
+        self.assertIn("<p>Контур&nbsp;- Доверие и&nbsp;защита сделок, идея фичи&nbsp;- одной строкой.</p>", page)
+        self.assertIn('<p class="caption">активных продавцов Etsy&nbsp;- за&nbsp;третий квартал</p>', page)
+        self.assertIn("<strong>Пример темы в два поля</strong>&nbsp;- разовый случай", page)
+        # В плитке цифры недели тире не привязано: на экране шириной 640 px строка в ней - 99 px.
+        self.assertIn('<span class="d">активных продавцов Etsy - за&nbsp;третий квартал</span>', page)
+        self.assertIn("довод для покупателя - Etsy закрепила право", visible(page))
+        # Главный заголовок страницы набран крупнее заголовка письма: связку длиннее 12 знаков он не держит.
+        issue["subject"] = "Довод для покупателя - у площадки"
+        self.assertIn("<h1>Довод для&nbsp;покупателя - у&nbsp;площадки</h1>", render.page(render.check(issue)))
+
     def test_letter_head_lines_up_with_the_edges(self):
         # Сведения о выпуске стоят по краям письма: первое слева, последнее справа, как знак и название над ними.
         letter = render.mail(render.check(EXAMPLE))["html"]
