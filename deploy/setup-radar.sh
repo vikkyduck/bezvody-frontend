@@ -10,6 +10,10 @@
 #                                      наблюдатель согласования через GitHub (deploy/setup-radar-watch.sh),
 #                                      он ставится следом этим же запуском
 #
+# Обновить только код шлюза после правки в main, не меняя почту и адресатов, - семь пустых ответов:
+#   printf '\n\n\n\n\n\n\n' | deploy/setup-radar.sh --no-eva
+# В выводе будет строка "версия шлюза": по ней видно, что на сервере стоит шлюз из свежей main.
+#
 # Пароль почты и список адресатов остаются на сервере nowater.tech: Ева их не видит и
 # отправить письмо на другой адрес не может. Пароль вводится вслепую и идет потоком ввода,
 # как в set-mail.sh: его нет ни в истории команд, ни в списке процессов.
@@ -127,6 +131,8 @@ install -d -o radar -g radar -m 755 /var/www/nowater-reports/radar
 install -d -o root -g radar -m 750 /etc/nowater-radar
 install -o root -g root -m 755 "$stage/radar_gateway.py" /usr/local/sbin/nowater-radar.next
 mv -Tf /usr/local/sbin/nowater-radar.next /usr/local/sbin/nowater-radar
+# По этой строке видно, какой шлюз теперь стоит на сервере: это начало sha256sum deploy/radar_gateway.py из main.
+echo "версия шлюза: $(sha256sum /usr/local/sbin/nowater-radar | cut -c1-12)"
 
 # Ключ Евы, почта и адресаты - из потока ввода. Файлы принадлежат root: шлюз их только читает.
 python3 -I -c '
