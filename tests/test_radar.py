@@ -378,16 +378,23 @@ class RenderTest(unittest.TestCase):
 
 
 class FakeMail:
-    def __init__(self, fail: Exception | None = None):
+    """Подставная почта. refuse - адреса, которые "почтовый сервер" не принимает, с его ответом."""
+
+    def __init__(self, fail: Exception | None = None, refuse: dict | None = None):
         self.sent: list[tuple[list[str], str]] = []
         self.letters: list = []
         self.fail = fail
+        self.refuse = refuse or {}
 
     def __call__(self, settings, message, to):
         if self.fail:
             raise self.fail
+        refused = {address: self.refuse[address] for address in to if address in self.refuse}
+        if len(refused) == len(to):
+            raise gateway.NotSent("почтовый сервер не принял ни одного адреса получателя", refused)
         self.sent.append((to, message["To"]))
         self.letters.append(message)
+        return refused
 
 
 class GatewayTest(unittest.TestCase):
@@ -466,6 +473,90 @@ class GatewayTest(unittest.TestCase):
             self.run_gateway("send 17.11-23.11.26", self.letter, FakeMail(gateway.GatewayError("разговор оборвался")))
         with self.assertRaisesRegex(gateway.GatewayError, "прервалась"):
             self.run_gateway("send 17.11-23.11.26", self.letter)
+
+    def prepare_send(self) -> None:
+        self.run_gateway("publish 17.11-23.11.26", self.page)
+        self.run_gateway("test 17.11-23.11.26", self.letter)
+
+    def last_log(self) -> dict:
+        return json.loads((self.paths.state / "log").read_text(encoding="utf-8").splitlines()[-1])
+
+    def test_full_success_keeps_old_answer_and_logs_zero_refused(self):
+        self.prepare_send()
+        answer = self.run_gateway("send 17.11-23.11.26", self.letter)
+        self.assertEqual(answer, "письмо отправлено адресатам: 2, все в скрытой копии, копия на vu@example.com")
+        entry = self.last_log()
+        self.assertEqual((entry["recipients"], entry["accepted"], entry["refused"]), (2, 2, 0))
+        self.assertEqual(entry["refused_addresses"], {})
+        self.assertTrue(entry["sender_copy"])
+
+    def test_partial_refusal_gives_both_numbers_and_keeps_addresses_on_server(self):
+        self.prepare_send()
+        mail = FakeMail(refuse={"b@example.com": (550, b"5.1.1 no such user")})
+        answer = self.run_gateway("send 17.11-23.11.26", self.letter, mail)
+        self.assertIn("письмо отправлено адресатам: 1 из 2, все в скрытой копии, почтовый сервер не принял: 1", answer)
+        self.assertIn("копия на vu@example.com", answer)
+        self.assertIn("дослать вручную", answer)
+        # Адресов адресатов и ответа сервера в ответе шлюза нет: они только в журнале на сервере.
+        for private in ("a@example.com", "b@example.com", "no such user"):
+            self.assertNotIn(private, answer)
+        entry = self.last_log()
+        self.assertEqual(entry["action"], "send")
+        self.assertEqual((entry["recipients"], entry["accepted"], entry["refused"]), (2, 1, 1))
+        self.assertEqual(entry["refused_addresses"], {"b@example.com": "550 5.1.1 no such user"})
+        # Период помечен отправленным: второе письмо тем, кто его уже получил, не уйдет.
+        self.assertTrue(self.paths.mark("17.11-23.11.26", "sent").exists())
+        self.assertFalse(self.paths.mark("17.11-23.11.26", "sending").exists())
+        with self.assertRaisesRegex(gateway.GatewayError, "уже отправлено"):
+            self.run_gateway("send 17.11-23.11.26", self.letter)
+
+    def test_refused_sender_copy_is_said_in_words(self):
+        self.prepare_send()
+        mail = FakeMail(refuse={"vu@example.com": (552, b"5.2.2 mailbox full")})
+        answer = self.run_gateway("send 17.11-23.11.26", self.letter, mail)
+        self.assertIn("письмо отправлено адресатам: 2, все в скрытой копии", answer)
+        self.assertIn("вашу копию на vu@example.com почтовый сервер не принял", answer)
+        self.assertNotIn(" из 2", answer)
+        self.assertNotIn("mailbox full", answer)
+        entry = self.last_log()
+        self.assertEqual((entry["accepted"], entry["refused"]), (2, 0))
+        self.assertFalse(entry["sender_copy"])
+        self.assertEqual(entry["refused_addresses"], {"vu@example.com": "552 5.2.2 mailbox full"})
+        self.assertTrue(self.paths.mark("17.11-23.11.26", "sent").exists())
+
+    def test_when_only_sender_is_accepted_period_is_still_sent(self):
+        """Наблюдатель сам повторяет неудачный send, поэтому такой случай - не ошибка, а ответ "0 из 2"."""
+        self.prepare_send()
+        reply = (550, b"5.1.1 no such user")
+        answer = self.run_gateway("send 17.11-23.11.26", self.letter, FakeMail(refuse={"a@example.com": reply, "b@example.com": reply}))
+        self.assertIn("адресатам: 0 из 2, все в скрытой копии, почтовый сервер не принял: 2", answer)
+        self.assertNotIn("@example.com", answer.replace("vu@example.com", ""))
+        self.assertEqual((self.last_log()["accepted"], self.last_log()["refused"]), (0, 2))
+        self.assertTrue(self.paths.mark("17.11-23.11.26", "sent").exists())
+
+    def test_when_nobody_is_accepted_letter_is_not_sent_and_can_be_repeated(self):
+        self.prepare_send()
+        reply = (550, b"5.1.1 no such user")
+        refuse = {"a@example.com": reply, "b@example.com": reply, "vu@example.com": reply}
+        with self.assertRaises(gateway.NotSent) as caught:
+            self.run_gateway("send 17.11-23.11.26", self.letter, FakeMail(refuse=refuse))
+        text = str(caught.exception)
+        self.assertIn("можно повторить", text)
+        for private in ("a@example.com", "b@example.com", "no such user"):
+            self.assertNotIn(private, text)
+        entry = self.last_log()
+        self.assertEqual((entry["action"], entry["accepted"], entry["refused"]), ("send-refused", 0, 2))
+        self.assertIn("b@example.com", entry["refused_addresses"])
+        self.assertFalse(self.paths.mark("17.11-23.11.26", "sent").exists())
+        self.assertFalse(self.paths.mark("17.11-23.11.26", "sending").exists())
+        self.assertIn("адресатам: 2", self.run_gateway("send 17.11-23.11.26", self.letter))
+
+    def test_refused_control_copy_shows_server_reply(self):
+        self.run_gateway("publish 17.11-23.11.26", self.page)
+        mail = FakeMail(refuse={"vu@example.com": (552, b"5.2.2 mailbox full")})
+        with self.assertRaisesRegex(gateway.NotSent, "552 5.2.2 mailbox full"):
+            self.run_gateway("test 17.11-23.11.26", self.letter, mail)
+        self.assertFalse(self.paths.mark("17.11-23.11.26", "test").exists())
 
     def test_bad_commands_and_pages_are_refused(self):
         for command in ("", "rm -rf /", "publish ../../etc", "publish 17.11-23.11.26 extra", "shell 17.11-23.11.26"):
