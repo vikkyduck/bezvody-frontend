@@ -357,28 +357,61 @@ def _lines(text: str) -> list[str]:
 #   короткий предлог или союз не остается в конце строки;
 #   число не отрывается от слова после него, разряды числа и год после месяца не разрываются;
 #   короткое слово с дефисом ("ИИ-агент", "API-ключ") не переносится по дефису.
+#   Тире - дефис между пробелами ("покупателя - Etsy") - остается со словом перед ним: строка с него не начинается.
 NBSP = "&nbsp;"
 HANGING = re.compile(r"(?<![\w&-])(в|во|и|к|ко|у|о|об|с|со|на|по|за|из|от|до|не|ни|а|но|для|при|без|под|над|про|или)\s+(?=\S)", re.I)
 DIGIT_GROUPS = re.compile(r"(?<=\d)\s+(?=\d{3}(?!\d))")
 NUMBER_WORD = re.compile(r"(\d+)\s+(?=[а-яА-Яa-zA-Z])")
 MONTH_YEAR = re.compile(r"((?:январ|феврал|март|апрел|ма|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]{1,2})\s+(?=\d{4}\b)")
+DASH = re.compile(r"(?<!\S)(\S*)\s+-(?=\s)")  # дефис без пробелов ("14-20 декабря", "ИИ-агент") и минус перед числом - не тире
 SHORT_COMPOUND = re.compile(r"(?<![\w-])([^\W\d_]{1,3}-[^\W\d_]{2,})(?![\w-])")
 LAST_WORDS = re.compile(r"(\S+)\s+(\S+)$")
-TAIL_LIMIT = 16  # знаков в связке двух последних слов: длиннее не поместится в строку заголовка на телефоне 320 px
+# Сколько знаков может быть в связке, которую типограф собирает сам. Связка длиннее не помещается в строку
+# на телефоне шириной 320 px, и письмо или страница становятся шире экрана. Замер 22.12.2026 в Chromium
+# на ширине 320 px: в строку сути письма входит связка с тире до 17 знаков, в заголовок карточки
+# таблицы на странице - до 21, в главный заголовок страницы - до 14. Пределы взяты с запасом.
+CHAIN_LIMIT = 16      # два последних слова строки и слово с тире: строка сути и заголовка письма, 26 px
+TEXT_DASH_LIMIT = 20  # слово с тире в абзаце письма и в тексте страницы, 16-21 px
+H1_DASH_LIMIT = 12    # слово с тире в главном заголовке страницы, 36 px
 
 
-def _typo(text: str, *, tail: bool = False) -> str:
-    """Экранированный текст с неразрывными пробелами. tail - связать два последних слова строки."""
+def _dash(escaped: str, limit: int, lead: int = 0) -> str:
+    """Тире остается со словом перед ним: пробел перед тире неразрывный, пробел после него обычный.
+
+    Связку длиннее limit знаков правило не собирает: в ней тире стоит как в тексте выпуска.
+    lead - сколько знаков слова стоит перед этим куском текста: так считается слово, которое началось в ссылке."""
+    def bind(found: re.Match) -> str:
+        before = lead if found.start() == 0 else 0
+        chain = before + len(html.unescape(found.group(1))) + len(" -")
+        return found.group(1) + NBSP + "-" if chain <= limit and (found.group(1) or before) else found.group(0)
+    return DASH.sub(bind, escaped)
+
+
+def _open_chain(markup: str) -> int:
+    """Сколько знаков в слове, которым кончается собранная разметка: текст после последнего обычного пробела."""
+    return len(re.search(r"[^ \t\r\n]*$", html.unescape(re.sub(r"<[^>]+>", "", markup))).group(0))
+
+
+def _typo(text: str, *, tail: bool = False, dash: int = CHAIN_LIMIT, lead: int = 0) -> str:
+    """Экранированный текст с неразрывными пробелами. tail - связать два последних слова строки.
+
+    dash - сколько знаков может быть в связке слова с тире в этом месте. 0 - тире не привязывать:
+    так набраны узкие ячейки и плитки, где связка вытолкнула бы текст за край.
+    lead - сколько знаков слова стоит перед этим текстом, если текст - кусок строки со ссылками."""
     out = H(text)
     out = DIGIT_GROUPS.sub(NBSP, out)
     # Год к следующему слову не привязывается: "с мая 2026 обратная доставка".
     out = NUMBER_WORD.sub(lambda m: m.group(1) + (" " if re.fullmatch(r"(?:19|20)\d\d", m.group(1)) else NBSP), out)
     out = MONTH_YEAR.sub(r"\1" + NBSP, out)
     out = HANGING.sub(r"\1" + NBSP, out)
+    out = _dash(out, dash, lead)
     if tail:
         def bind(found: re.Match) -> str:
+            # Тире, которое не привязано к слову перед ним, не привязывается и к слову после: иначе строка с него начнется.
+            if found.group(1) == "-" and found.start():
+                return found.group(0)
             pair = html.unescape(found.group(1) + " " + found.group(2))
-            return found.group(1) + (NBSP if len(pair) <= TAIL_LIMIT else " ") + found.group(2)
+            return found.group(1) + (NBSP if len(pair) <= CHAIN_LIMIT else " ") + found.group(2)
         out = LAST_WORDS.sub(bind, out)
     return SHORT_COMPOUND.sub(r'<span style="white-space:nowrap;">\1</span>', out)
 
@@ -387,11 +420,17 @@ def _rich(text: str, link_style: str = "") -> str:
     """Текст выпуска в HTML: все экранировано, ссылки [текст](адрес) остаются на своем месте."""
     out, last = [], 0
     style = f' style="{link_style}"' if link_style else ""
+
+    def piece(raw: str) -> str:
+        # Слово перед тире может начаться в соседнем куске - в ссылке или перед ней: в связку оно входит целиком.
+        return _typo(raw, dash=TEXT_DASH_LIMIT, lead=_open_chain("".join(out)))
+
     for found in LINK.finditer(text):
-        out.append(_typo(text[last:found.start()]))
-        out.append(f'<a href="{H(found.group(2), quote=True)}" target="_blank" rel="noopener noreferrer"{style}>{_typo(found.group(1))}</a>')
+        out.append(piece(text[last:found.start()]))
+        out.append(f'<a href="{H(found.group(2), quote=True)}" target="_blank" rel="noopener noreferrer"{style}>')
+        out.append(piece(found.group(1)) + "</a>")
         last = found.end()
-    out.append(_typo(text[last:]))
+    out.append(piece(text[last:]))
     return "".join(out)
 
 
@@ -482,7 +521,7 @@ def page(issue: dict[str, Any]) -> str:
     number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
     period = f"{_short_period(issue['start'], issue['end'])} {issue['end'].year}"
     intro = ('<div class="intro">' + label(" · ".join(x for x in (number, period) if x))
-             + f'<h1>{_typo(issue["subject"], tail=True)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
+             + f'<h1>{_typo(issue["subject"], tail=True, dash=H1_DASH_LIMIT)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
              + "".join(f"<p>{_rich(part)}</p>" for part in summary[1:]) + "</div>")
 
     def tile(anchor: str, kind: str, inner: str) -> str:
@@ -493,8 +532,9 @@ def page(issue: dict[str, Any]) -> str:
     tiles += [tile(f"signal-{n}", "", tags(s["badge"], "span") + f'<span class="t">{_typo(s["title"])}</span><span class="n">{n:02d}</span>')
               for n, s in enumerate(signals, 2)]
     if f:
+        # На экране шириной 640 px строка в плитке - 99 px: связка слова с тире в нее не помещается, тире не привязано.
         tiles.append(tile("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
-                          f'<span class="d">{_typo(f["caption"])}</span><span class="n">{H(L["figure"])}</span>'))
+                          f'<span class="d">{_typo(f["caption"], dash=0)}</span><span class="n">{H(L["figure"])}</span>'))
     if len(tiles) % 2 == 0:  # малых плиток нечетное число: последний ряд дополняет плитка сводной таблицы
         tiles.append(tile("product", "", f'<span class="t">{_typo(L["table"])}</span>'))
     bento = '<nav class="bento" aria-label="Карта выпуска">' + "".join(tiles) + "</nav>"
@@ -519,7 +559,7 @@ def page(issue: dict[str, Any]) -> str:
                 + (f"<p>{extra}</p>" if extra else "") + ask(question) + sources(s["sources"]) + "</section>")
 
     noise = "".join(f"<li>{_rich(x['text'])}</li>" if "text" in x
-                    else f"<li><strong>{H(x['topic'])}</strong> - {_rich(x['reason'])}</li>" for x in issue["noise"])
+                    else f"<li><strong>{H(x['topic'])}</strong>{NBSP}- {_rich(x['reason'])}</li>" for x in issue["noise"])
     links = _links(issue)
     read = (main + '<div id="signals">' + "".join(signal(n, s) for n, s in enumerate(signals, 2)) + "</div>"
             + f'<section class="part" id="product">{label(L["table"])}{_rows_html(table, L)}</section>'
@@ -614,9 +654,9 @@ def _display(text: str) -> str:
     return text[:-1] if text.endswith(".") and not text.endswith("..") else text
 
 
-def _soft(text: str, *, tail: bool = False) -> str:
+def _soft(text: str, *, tail: bool = False, dash: int = CHAIN_LIMIT) -> str:
     """Текст письма в HTML: с типографом, слова в кавычках внутри фразы выделены жирностью вместо кавычек."""
-    return QUOTED.sub(r'<strong style="font-weight:700;">\1</strong>', _typo(text, tail=tail))
+    return QUOTED.sub(r'<strong style="font-weight:700;">\1</strong>', _typo(text, tail=tail, dash=dash))
 
 
 def _short_period(start: dt.date, end: dt.date) -> str:
@@ -636,7 +676,7 @@ def _label(text: str, *, top: int = 0, color: str = ACCENT) -> str:
 
 
 def _body(text: str, *, top: int = 12) -> str:
-    return "".join(f'<p style="margin:{top if i == 0 else 12}px 0 0 0;{_font(17, 27)}">{_soft(part, tail=True)}</p>'
+    return "".join(f'<p style="margin:{top if i == 0 else 12}px 0 0 0;{_font(17, 27)}">{_soft(part, tail=True, dash=TEXT_DASH_LIMIT)}</p>'
                    for i, part in enumerate(_lines(text)))
 
 
@@ -699,8 +739,9 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
             if i in (0, last):
                 return f'<td align="{side}" valign="top" style="white-space:nowrap;{_font(13, 18)}">{H(x).replace(" ", NBSP)}</td>'
             # Среднее сведение может перенестись на вторую строку: длинный период ("30 ноября - 6 декабря")
-            # иначе выталкивает строку за край телефона шириной 320 px.
-            return f'<td{width} align="{side}" valign="top" style="padding:0 8px;{_font(13, 18)}">{_typo(x)}</td>'
+            # иначе выталкивает строку за край телефона шириной 320 px. По той же причине тире в периоде
+            # к слову не привязано: связка "28 сентября -" в эту ячейку на таком телефоне не помещается.
+            return f'<td{width} align="{side}" valign="top" style="padding:0 8px;{_font(13, 18)}">{_typo(x, dash=0)}</td>'
 
         cells = "".join(fact(i, x) for i, x in enumerate(facts))
         return _zone(
@@ -716,10 +757,11 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
     # --- карта сути: по плитке на сигнал, по две в ряд ---
     # Фон и розовая линия стоят на самой ячейке: ряд читается как одна плашка с двумя колонками,
     # и плитки одного ряда одной высоты, даже если в одной из них слова перенеслись на вторую строку.
+    # На телефоне шириной 320 px строка в плитке - 104 px: связка слова с тире в нее не помещается, тире не привязано.
     def tile(n: int, short: str, span: str) -> str:
         return (f'<td {span} bgcolor="{PANEL}" valign="top" style="background-color:{PANEL};border-top:2px solid {ACCENT};padding:16px 16px 18px 16px;">'
                 f'<p style="margin:0;{_font(13, 18, 700, ACCENT)}">{n:02d}</p>'
-                f'<p style="margin:6px 0 0 0;{_font(17, 22, 700)}">{_typo(short)}</p></td>')
+                f'<p style="margin:6px 0 0 0;{_font(17, 22, 700)}">{_typo(short, dash=0)}</p></td>')
 
     tiles = c["map"]
     rows = []
