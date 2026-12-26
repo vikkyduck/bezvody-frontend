@@ -11,6 +11,10 @@
 # Шлюз, пароль почты и список адресатов этот скрипт не трогает: их ставит deploy/setup-radar.sh.
 # Наблюдатель работает от пользователя radar и запускает только шлюз.
 #
+# Вместе с наблюдателем ставится обновление из main (deploy/radar_update.py). Перед каждым запуском
+# наблюдателя оно сверяет шлюз и наблюдателя на сервере с веткой main. Если код в main другой и тесты
+# репозитория на сервере прошли, новый код ставится сам, без запуска с Mac (решение Виктории от 26.12.2026).
+#
 # Если прямой маршрут до сервера не работает: BV_JUMP=root@206.189.181.64 deploy/setup-radar-watch.sh
 
 set -Eeuo pipefail
@@ -36,7 +40,7 @@ if [[ "$branch" != main ]]; then
   echo "Сейчас ветка $branch. На сервер ставим только то, что влито в main: git checkout main && git pull" >&2
   exit 1
 fi
-if ! git diff --quiet HEAD -- deploy/radar_watch.py deploy/setup-radar-watch.sh; then
+if ! git diff --quiet HEAD -- deploy/radar_watch.py deploy/radar_update.py deploy/setup-radar-watch.sh; then
   echo 'В наблюдателе есть незакоммиченные правки. Сначала коммит и влить в main.' >&2
   exit 1
 fi
@@ -44,7 +48,7 @@ fi
 echo '==> [2/3] Ставлю наблюдателя на сервер nowater.tech'
 local_stage=$(mktemp -d)
 trap 'rm -rf "$local_stage"' EXIT
-cp deploy/radar_watch.py "$local_stage/"
+cp deploy/radar_watch.py deploy/radar_update.py "$local_stage/"
 cat > "$local_stage/apply-watch.sh" <<'REMOTE'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -62,6 +66,10 @@ command -v git >/dev/null || { echo 'На сервере нет git: apt-get ins
 install -o root -g root -m 755 "$stage/radar_watch.py" /usr/local/sbin/nowater-radar-watch.next
 mv -Tf /usr/local/sbin/nowater-radar-watch.next /usr/local/sbin/nowater-radar-watch
 install -d -o radar -g radar -m 700 /var/lib/nowater-radar/repo
+# Обновление из main работает от root, поэтому его папка и журнал принадлежат root: radar их не меняет.
+install -o root -g root -m 755 "$stage/radar_update.py" /usr/local/sbin/nowater-radar-update.next
+mv -Tf /usr/local/sbin/nowater-radar-update.next /usr/local/sbin/nowater-radar-update
+install -d -o root -g root -m 755 /var/lib/nowater-radar/update
 
 cat > /etc/systemd/system/nowater-radar-watch.service <<'UNIT'
 [Unit]
@@ -73,6 +81,9 @@ Wants=network-online.target
 Type=oneshot
 User=radar
 Group=radar
+# Сначала обновление шлюза и наблюдателя из main. Знак "+" - от root и без ограничений ниже,
+# знак "-" - его ошибка не отменяет запуск наблюдателя: тогда работает прежний код.
+ExecStartPre=-+/usr/local/sbin/nowater-radar-update
 ExecStart=/usr/local/sbin/nowater-radar-watch
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -96,6 +107,9 @@ systemctl enable --now nowater-radar-watch.timer >/dev/null
 
 # Установку обычно повторяют после исправления почты: отметки о неудачных попытках снимаются, повтор идет сразу.
 rm -f /var/lib/nowater-radar/state/*.failed
+# Проверка сразу: если тесты main на этом сервере не проходят, обновление из main работать не будет.
+# Установку это не отменяет: наблюдатель и шлюз работают, шлюз обновляется запуском с Mac.
+/usr/local/sbin/nowater-radar-update --check || true
 # Первый запуск сразу: видно, достает ли сервер до GitHub и может ли наблюдатель вызвать шлюз.
 if systemctl start nowater-radar-watch.service; then
   echo 'первый запуск: без ошибок'
@@ -111,9 +125,10 @@ REMOTE
 
 stage=$("${SSH[@]}" "$SERVER" 'mktemp -d /var/tmp/nowater-radar-watch.XXXXXXXX')
 [[ "$stage" =~ ^/var/tmp/nowater-radar-watch\.[a-zA-Z0-9]+$ ]] || exit 2
-"${SCP[@]}" "$local_stage/radar_watch.py" "$local_stage/apply-watch.sh" "$SERVER:$stage/"
+"${SCP[@]}" "$local_stage/radar_watch.py" "$local_stage/radar_update.py" "$local_stage/apply-watch.sh" "$SERVER:$stage/"
 "${SSH[@]}" "$SERVER" bash "$stage/apply-watch.sh" "$stage"
 
 echo '==> [3/3] Готово'
 echo 'Наблюдатель смотрит в репозиторий раз в 5 минут. Журнал на сервере: /var/lib/nowater-radar/state/watch.log'
+echo 'Журнал обновлений шлюза из main на сервере: /var/lib/nowater-radar/update/log'
 echo 'Порядок согласования выпуска - radar/README.md, раздел "Согласование через GitHub".'

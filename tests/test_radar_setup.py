@@ -87,6 +87,7 @@ class GatewaySetupTest(unittest.TestCase):
         sent = (self.state / "upload" / "radar_gateway.py").read_bytes()
         self.assertEqual(sent, (ROOT / "deploy" / "radar_gateway.py").read_bytes())
         self.assertEqual((self.state / "upload" / "radar_watch.py").read_bytes(), (ROOT / "deploy" / "radar_watch.py").read_bytes())
+        self.assertEqual((self.state / "upload" / "radar_update.py").read_bytes(), (ROOT / "deploy" / "radar_update.py").read_bytes())
         self.assertIn("версия шлюза: 000000000000", done.stdout)
         self.assertIn("первый запуск: без ошибок", done.stdout)
         calls = (self.state / "ssh.log").read_text(encoding="utf-8")
@@ -105,6 +106,18 @@ class GatewaySetupTest(unittest.TestCase):
         expected = hashlib.sha256((ROOT / "deploy" / "radar_gateway.py").read_bytes()).hexdigest()[:12]
         shown = subprocess.run(f"sha256sum {ROOT / 'deploy' / 'radar_gateway.py'} | cut -c1-12", shell=True, capture_output=True, text=True)
         self.assertEqual(shown.stdout.strip(), expected)
+
+    def test_watcher_setup_installs_update_from_main(self):
+        """Обновление из main идет от root перед наблюдателем, его сбой не останавливает наблюдателя."""
+        self.run_setup("\n" * 7, "--no-eva")
+        apply = self.state / "upload" / "apply-watch.sh"
+        self.assertEqual(subprocess.run(["bash", "-n", str(apply)], capture_output=True).returncode, 0)
+        text = apply.read_text(encoding="utf-8")
+        self.assertIn("mv -Tf /usr/local/sbin/nowater-radar-update.next /usr/local/sbin/nowater-radar-update", text)
+        self.assertIn("install -d -o root -g root -m 755 /var/lib/nowater-radar/update", text)
+        self.assertLess(text.index("ExecStartPre=-+/usr/local/sbin/nowater-radar-update"),
+                        text.index("ExecStart=/usr/local/sbin/nowater-radar-watch"))
+        self.assertIn("/usr/local/sbin/nowater-radar-update --check || true", text)
 
     def test_answers_change_mail_and_recipients(self):
         answers = "smtp.example.com\n465\nvu@example.com\n\n\nпароль-приложения\na@example.com\nb@example.com\n\n"
