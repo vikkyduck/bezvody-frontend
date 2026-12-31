@@ -22,6 +22,10 @@
 
 Формат JSON - radar/example-issue.json. Нужен node или bun: оформление nowater.tech
 (значки, превью ссылки) добавляет scripts/brand-publications.mjs.
+
+Внеочередной выпуск (поздравление, обзор года) собирается той же командой из файла с полем
+"kind": "special", формат - radar/example-special.json. Чем он отличается, сказано в разделе
+"внеочередной выпуск" ниже.
 """
 
 from __future__ import annotations
@@ -154,6 +158,19 @@ def _sources(items: Any, where: str, problems: list[str], *, linked: bool) -> li
     return result
 
 
+def _labels(custom: Any, defaults: dict[str, str], problems: list[str]) -> dict[str, str]:
+    """Подписи разделов: свои из выпуска поверх подписей сборщика."""
+    labels = dict(defaults)
+    if custom is not None and not isinstance(custom, dict):
+        problems.append("labels: нужен объект с подписями разделов")
+    for key, value in (custom or {}).items() if isinstance(custom, dict) else []:
+        if key not in defaults:
+            problems.append(f"labels.{key}: такой подписи нет, есть: {', '.join(defaults)}")
+        else:
+            labels[key] = _text(value, f"labels.{key}", problems, heading=True)
+    return labels
+
+
 def check(issue: Any) -> dict[str, Any]:
     """Проверенный выпуск или IssueError со всеми нарушениями сразу."""
     problems: list[str] = []
@@ -175,15 +192,7 @@ def check(issue: Any) -> dict[str, Any]:
     if number is not None and (isinstance(number, bool) or not isinstance(number, int) or number < 1):
         problems.append("number: номер выпуска - целое число от 1")
         number = None
-    labels = dict(LABELS)
-    custom = issue.get("labels")
-    if custom is not None and not isinstance(custom, dict):
-        problems.append("labels: нужен объект с подписями разделов")
-    for key, value in (custom or {}).items() if isinstance(custom, dict) else []:
-        if key not in LABELS:
-            problems.append(f"labels.{key}: такой подписи нет, есть: {', '.join(LABELS)}")
-        else:
-            labels[key] = _text(value, f"labels.{key}", problems, heading=True)
+    labels = _labels(issue.get("labels"), LABELS, problems)
     main_texts = {key: _text(main.get(key), f"main_signal.{key}", problems) for key in ("what", "why", "product", "question")}
     clean: dict[str, Any] = {
         "name": name,
@@ -493,10 +502,44 @@ def _links(issue: dict[str, Any]) -> list[tuple[str, str]]:
     return [(title, url) for title, url in found if not (url in seen or seen.add(url))]
 
 
-def page(issue: dict[str, Any]) -> str:
+def _fonts() -> str:
     fonts = "".join(re.findall(r"@font-face\{[^}]*\}", FONTS_FROM.read_text(encoding="utf-8")))
     if not fonts:
         raise IssueError(f"в {FONTS_FROM.name} не нашлись шрифты Manrope для страницы")
+    return fonts
+
+
+def _minutes(markup: str) -> int:
+    """Время чтения по словам готовой разметки. Считаются слова из букв, цифры и номера не в счет."""
+    words = len(re.findall(r"[^\W\d_]{2,}", html.unescape(re.sub(r"<[^>]+>", " ", markup))))
+    return max(1, round(words / READING_SPEED))
+
+
+def _reading(minutes: int) -> str:
+    return f"{minutes} {_count(minutes, 'минута', 'минуты', 'минут')} чтения"
+
+
+def _page_doc(issue: dict[str, Any], period: str, intro: str, bento: str, nav: str, read: str, css: str = "") -> str:
+    """Страница целиком: шапка со сведениями о выпуске, первый экран, карта, оглавление, колонка чтения, подвал."""
+    number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
+    # Время чтения считается по словам выпуска на странице, без карты и оглавления.
+    meta = " ".join(f"<span>{H(x)}</span>" for x in (issue["name"], number, period, _reading(_minutes(intro + read))) if x)
+    title = f"{issue['edition']} | {issue['audience']} | {issue['period_text']}"
+    return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{H(title)}</title><meta name="description" content="{H(issue['subject'], quote=True)}"><meta name="robots" content="noindex, nofollow">
+<style>{_fonts()}{CSS}{css}</style></head><body>
+<div class="progress" aria-hidden="true"></div>
+<header class="top"><div class="top-in"><a class="brand" href="#top">NOWATER.TECH</a> <span class="meta">{meta}</span></div></header>
+<main class="wrap" id="top">
+{intro}
+{bento}
+<div class="layout">{nav}<article class="read">{read}</article></div>
+<footer><p><strong>{SIGNATURE}</strong></p><p>NOWATER.TECH</p><p>Выпуск за {H(issue['period_text'])}</p><button id="print">Печать / PDF</button></footer></main>
+<script>document.querySelector('#print').addEventListener('click',()=>window.print())</script></body></html>
+"""
+
+
+def page(issue: dict[str, Any]) -> str:
     m, L, signals, table, f = issue["main"], issue["labels"], issue["signals"], issue["table"], issue["figure"]
 
     def label(text: str, tag: str = "p") -> str:
@@ -575,24 +618,7 @@ def page(issue: dict[str, Any]) -> str:
     nav = ('<nav class="toc" aria-label="Содержание">' + label("Содержание") + "<ol>"
            + "".join(f'<li><a href="#{anchor}"><span class="k">{n}</span><span>{_typo(text)}</span></a></li>' for anchor, n, text in toc) + "</ol></nav>")
 
-    # Время чтения считается по словам выпуска на странице, без карты и оглавления.
-    words = len(re.findall(r"[^\W\d_]{2,}", html.unescape(re.sub(r"<[^>]+>", " ", intro + read))))
-    minutes = max(1, round(words / READING_SPEED))
-    reading = f"{minutes} {_count(minutes, 'минута', 'минуты', 'минут')} чтения"
-    meta = " ".join(f"<span>{H(x)}</span>" for x in (issue["name"], number, period, reading) if x)
-    title = f"{issue['edition']} | {issue['audience']} | {issue['period_text']}"
-    return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{H(title)}</title><meta name="description" content="{H(issue['subject'], quote=True)}"><meta name="robots" content="noindex, nofollow">
-<style>{fonts}{CSS}</style></head><body>
-<div class="progress" aria-hidden="true"></div>
-<header class="top"><div class="top-in"><a class="brand" href="#top">NOWATER.TECH</a> <span class="meta">{meta}</span></div></header>
-<main class="wrap" id="top">
-{intro}
-{bento}
-<div class="layout">{nav}<article class="read">{read}</article></div>
-<footer><p><strong>{SIGNATURE}</strong></p><p>NOWATER.TECH</p><p>Выпуск за {H(issue['period_text'])}</p><button id="print">Печать / PDF</button></footer></main>
-<script>document.querySelector('#print').addEventListener('click',()=>window.print())</script></body></html>
-"""
+    return _page_doc(issue, period, intro, bento, nav, read)
 
 
 def brand(page_html: str, url: str) -> str:
@@ -686,13 +712,97 @@ def _zone(inner: str, *, top: int = 0, bottom: int = 0) -> str:
             f"{inner}</td></tr></table>")
 
 
-def _ask(label: str, question: str, *, top: int, size: int = 17, line: int = 25) -> str:
-    """Вопрос клиенту: отдельный блок с розовой линией слева. Это то, что менеджер берет в разговор."""
+def _panel(inner: str, *, top: int) -> str:
+    """Отдельный блок на темной плашке с розовой линией слева."""
     return (f'<table {TABLE} style="margin-top:{top}px;"><tr>'
             f'<td width="3" bgcolor="{ACCENT}" style="background-color:{ACCENT};width:3px;font-size:0;line-height:0;">&nbsp;</td>'
-            f'<td bgcolor="{PANEL}" style="background-color:{PANEL};padding:20px 22px 22px 22px;">'
-            + _label(label)
-            + f'<p style="margin:8px 0 0 0;{_font(size, line, 700)}">{_soft(_display(question), tail=True)}</p></td></tr></table>')
+            f'<td bgcolor="{PANEL}" style="background-color:{PANEL};padding:20px 22px 22px 22px;">{inner}</td></tr></table>')
+
+
+def _ask(label: str, question: str, *, top: int, size: int = 17, line: int = 25) -> str:
+    """Вопрос клиенту: отдельный блок с розовой линией слева. Это то, что менеджер берет в разговор."""
+    return _panel(_label(label) + f'<p style="margin:8px 0 0 0;{_font(size, line, 700)}">{_soft(_display(question), tail=True)}</p>', top=top)
+
+
+def _mail_head(name: str, facts: list[str]) -> str:
+    """Шапка письма: знак, название, строка сведений о выпуске."""
+    # Первое сведение стоит по левому краю, последнее по правому: края строки совпадают с краями знака,
+    # названия и плиток. Среднее занимает все место между ними, поэтому промежутки слева и справа от него равны.
+    last = len(facts) - 1
+
+    def fact(i: int, x: str) -> str:
+        width = ' width="100%"'
+        side = "left" if i == 0 else "right" if i == last else "center"
+        if i in (0, last):
+            return f'<td align="{side}" valign="top" style="white-space:nowrap;{_font(13, 18)}">{H(x).replace(" ", NBSP)}</td>'
+        # Среднее сведение может перенестись на вторую строку: длинный период ("30 ноября - 6 декабря")
+        # иначе выталкивает строку за край телефона шириной 320 px. По той же причине тире в периоде
+        # к слову не привязано: связка "28 сентября -" в эту ячейку на таком телефоне не помещается.
+        return f'<td{width} align="{side}" valign="top" style="padding:0 8px;{_font(13, 18)}">{_typo(x, dash=0)}</td>'
+
+    cells = "".join(fact(i, x) for i, x in enumerate(facts))
+    return _zone(
+        f'<table {TABLE}><tr><td style="{_font(13, 18, 700, INK, "letter-spacing:0.02em;")}">NOWATER.TECH</td>'
+        f'<td align="right" style="{_font(13, 18)}">{_typo(name)}</td></tr></table>'
+        f'<table {TABLE} style="margin-top:8px;"><tr>{cells}</tr></table>', top=24)
+
+
+def _mail_map(tiles: list[tuple[int, str]]) -> str:
+    """Карта сути: по плитке на пункт, по две в ряд."""
+    # Фон и розовая линия стоят на самой ячейке: ряд читается как одна плашка с двумя колонками,
+    # и плитки одного ряда одной высоты, даже если в одной из них слова перенеслись на вторую строку.
+    # На телефоне шириной 320 px строка в плитке - 104 px: связка слова с тире в нее не помещается, тире не привязано.
+    def tile(n: int, short: str, span: str) -> str:
+        return (f'<td {span} bgcolor="{PANEL}" valign="top" style="background-color:{PANEL};border-top:2px solid {ACCENT};padding:16px 16px 18px 16px;">'
+                f'<p style="margin:0;{_font(13, 18, 700, ACCENT)}">{n:02d}</p>'
+                f'<p style="margin:6px 0 0 0;{_font(17, 22, 700)}">{_typo(short, dash=0)}</p></td>')
+
+    rows = []
+    for i in range(0, len(tiles), 2):
+        pair = tiles[i:i + 2]
+        rows.append("<tr>" + ("".join(tile(n, short, 'width="50%"') for n, short in pair) if len(pair) == 2
+                             else tile(*pair[0], 'colspan="2"')) + "</tr>")
+    between = '<tr><td colspan="2" height="8" style="height:8px;font-size:0;line-height:0;">&nbsp;</td></tr>'
+    return _zone(f'<table {TABLE}>{between.join(rows)}</table>', top=32) if tiles else ""
+
+
+def _mail_figure(label: str, f: dict[str, str]) -> str:
+    """Цифра: розовая плашка с числом, подписью и одной фразой о том, что оно значит."""
+    return (f'<table {TABLE} style="margin-top:32px;"><tr><td bgcolor="{ACCENT}" style="background-color:{ACCENT};padding:22px 20px 24px 20px;">'
+            + _label(label, color=BG)
+            + f'<p style="margin:8px 0 0 0;{_font(36, 40, 700, BG, "letter-spacing:-0.02em;")}">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
+            + f'<p style="margin:8px 0 0 0;{_font(17, 24, 700, BG)}">{_typo(_display(f["caption"]))}</p>'
+            + (f'<p style="margin:8px 0 0 0;{_font(17, 25, 400, BG)}">{_typo(_display(f["note"]), tail=True)}</p>' if f["note"] else "")
+            + "</td></tr></table>")
+
+
+def _mail_button(url: str, text: str) -> str:
+    """Кнопка на страницу выпуска."""
+    return _zone(
+        f'<table {TABLE}><tr><td align="center" bgcolor="{ACCENT}" style="background-color:{ACCENT};mso-padding-alt:19px 20px;">'
+        f'<a href="{url}" target="_blank" style="display:block;padding:19px 20px;{_font(17, 22, 700, BG)}text-decoration:none;mso-padding-alt:0;">'
+        f"{text} &rarr;</a></td></tr></table>", top=56)
+
+
+def _mail_sign() -> str:
+    return _zone(f'<p style="margin:0;{_font(13, 18, 700)}">{SIGNATURE}</p><p style="margin:2px 0 0 0;{_font(13, 18)}">NOWATER.TECH</p>', top=40, bottom=48)
+
+
+def _mail_doc(subject: str, preheader: str, inner: str) -> str:
+    """Письмо целиком: строка превью и колонка шириной до 600 px."""
+    hidden = (f'<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:{BG};mso-hide:all;" '
+              f'aria-hidden="true">{H(preheader)}</div>')
+    return (
+        f'<!doctype html><html lang="ru" dir="ltr" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">'
+        f'<meta name="supported-color-schemes" content="dark"><title>{H(subject)}</title>'
+        f'<!--[if mso]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->'
+        f'<style>body{{margin:0;padding:0;background-color:{BG};}}h1,h2,p{{mso-line-height-rule:exactly;}}</style></head>'
+        f'<body style="margin:0;padding:0;background-color:{BG};"><div lang="ru" dir="ltr" style="margin:0;padding:0;background-color:{BG};">{hidden}'
+        f'<!--[if mso]><table role="presentation" border="0" cellpadding="0" cellspacing="0" align="center" width="{MAIL_WIDTH}"><tr><td><![endif]-->'
+        f'<div style="max-width:{MAIL_WIDTH}px;margin:0 auto;background-color:{BG};">'
+        + inner
+        + "</div><!--[if mso]></td></tr></table><![endif]--></div></body></html>")
 
 
 def _letter(issue: dict[str, Any]) -> dict[str, Any]:
@@ -723,31 +833,9 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
     signals_label = _signals_label(issue)
     number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
 
-    def reading(minutes: int) -> str:
-        return f"{minutes} {_count(minutes, 'минута чтения', 'минуты чтения', 'минут чтения')}"
-
     # --- шапка: знак, название, строка из трех сведений о выпуске ---
     def head(minutes: int) -> str:
-        facts = [x for x in (number, period, reading(minutes)) if x]
-        # Первое сведение стоит по левому краю, последнее по правому: края строки совпадают с краями знака,
-        # названия и плиток. Среднее занимает все место между ними, поэтому промежутки слева и справа от него равны.
-        last = len(facts) - 1
-
-        def fact(i: int, x: str) -> str:
-            width = ' width="100%"'
-            side = "left" if i == 0 else "right" if i == last else "center"
-            if i in (0, last):
-                return f'<td align="{side}" valign="top" style="white-space:nowrap;{_font(13, 18)}">{H(x).replace(" ", NBSP)}</td>'
-            # Среднее сведение может перенестись на вторую строку: длинный период ("30 ноября - 6 декабря")
-            # иначе выталкивает строку за край телефона шириной 320 px. По той же причине тире в периоде
-            # к слову не привязано: связка "28 сентября -" в эту ячейку на таком телефоне не помещается.
-            return f'<td{width} align="{side}" valign="top" style="padding:0 8px;{_font(13, 18)}">{_typo(x, dash=0)}</td>'
-
-        cells = "".join(fact(i, x) for i, x in enumerate(facts))
-        return _zone(
-            f'<table {TABLE}><tr><td style="{_font(13, 18, 700, INK, "letter-spacing:0.02em;")}">NOWATER.TECH</td>'
-            f'<td align="right" style="{_font(13, 18)}">{_typo(issue["name"])}</td></tr></table>'
-            f'<table {TABLE} style="margin-top:8px;"><tr>{cells}</tr></table>', top=24)
+        return _mail_head(issue["name"], [x for x in (number, period, _reading(minutes)) if x])
 
     # --- суть: одна фраза, самая крупная в письме ---
     essence = _zone(
@@ -755,33 +843,11 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
         + f'<p style="margin:8px 0 0 0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_soft(_display(c["essence"]), tail=True)}</p>', top=48)
 
     # --- карта сути: по плитке на сигнал, по две в ряд ---
-    # Фон и розовая линия стоят на самой ячейке: ряд читается как одна плашка с двумя колонками,
-    # и плитки одного ряда одной высоты, даже если в одной из них слова перенеслись на вторую строку.
-    # На телефоне шириной 320 px строка в плитке - 104 px: связка слова с тире в нее не помещается, тире не привязано.
-    def tile(n: int, short: str, span: str) -> str:
-        return (f'<td {span} bgcolor="{PANEL}" valign="top" style="background-color:{PANEL};border-top:2px solid {ACCENT};padding:16px 16px 18px 16px;">'
-                f'<p style="margin:0;{_font(13, 18, 700, ACCENT)}">{n:02d}</p>'
-                f'<p style="margin:6px 0 0 0;{_font(17, 22, 700)}">{_typo(short, dash=0)}</p></td>')
-
     tiles = c["map"]
-    rows = []
-    for i in range(0, len(tiles), 2):
-        pair = tiles[i:i + 2]
-        rows.append("<tr>" + ("".join(tile(n, short, 'width="50%"') for n, short in pair) if len(pair) == 2
-                             else tile(*pair[0], 'colspan="2"')) + "</tr>")
-    between = '<tr><td colspan="2" height="8" style="height:8px;font-size:0;line-height:0;">&nbsp;</td></tr>'
-    card_map = _zone(f'<table {TABLE}>{between.join(rows)}</table>', top=32) if tiles else ""
+    card_map = _mail_map(tiles)
 
     # --- главный сигнал: заголовок-вывод, что произошло, почему это важно, цифра, вопрос клиенту ---
-    figure = ""
-    if c["figure"]:
-        f = c["figure"]
-        figure = (f'<table {TABLE} style="margin-top:32px;"><tr><td bgcolor="{ACCENT}" style="background-color:{ACCENT};padding:22px 20px 24px 20px;">'
-                  + _label(L["figure"], color=BG)
-                  + f'<p style="margin:8px 0 0 0;{_font(36, 40, 700, BG, "letter-spacing:-0.02em;")}">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
-                  + f'<p style="margin:8px 0 0 0;{_font(17, 24, 700, BG)}">{_typo(_display(f["caption"]))}</p>'
-                  + (f'<p style="margin:8px 0 0 0;{_font(17, 25, 400, BG)}">{_typo(_display(f["note"]), tail=True)}</p>' if f["note"] else "")
-                  + "</td></tr></table>")
+    figure = _mail_figure(L["figure"], c["figure"]) if c["figure"] else ""
     main = _zone(
         f'<p style="margin:0;{_font(13, 18, 700, ACCENT)}">01</p>'
         f'<h1 style="margin:8px 0 0 0;{_font(26, 32, 700, INK, "letter-spacing:-0.01em;")}">{_typo(_display(m["title"]), tail=True)}</h1>'
@@ -797,33 +863,16 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
     signal_list = _zone(_label(signals_label) + "".join(row(s) for s in signals), top=56) if signals else ""
 
     # --- одна кнопка на весь выпуск и подпись ---
-    button = _zone(
-        f'<table {TABLE}><tr><td align="center" bgcolor="{ACCENT}" style="background-color:{ACCENT};mso-padding-alt:19px 20px;">'
-        f'<a href="{url}" target="_blank" style="display:block;padding:19px 20px;{_font(17, 22, 700, BG)}text-decoration:none;mso-padding-alt:0;">'
-        f"Весь выпуск на сайте &rarr;</a></td></tr></table>", top=56)
-    sign = _zone(f'<p style="margin:0;{_font(13, 18, 700)}">{SIGNATURE}</p><p style="margin:2px 0 0 0;{_font(13, 18)}">NOWATER.TECH</p>', top=40, bottom=48)
+    button = _mail_button(url, "Весь выпуск на сайте")
+    sign = _mail_sign()
 
-    # Время чтения - по словам готового письма. Считаются слова из букв, цифры и номера не в счет.
+    # Время чтения - по словам готового письма.
     rest = essence + card_map + main + signal_list + button + sign
-    shown = html.unescape(re.sub(r"<[^>]+>", " ", head(1) + rest))
-    minutes = max(1, round(len(re.findall(r"[^\W\d_]{2,}", shown)) / READING_SPEED))
-
-    hidden = (f'<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:{BG};mso-hide:all;" '
-              f'aria-hidden="true">{H(preheader)}</div>')
-    body = (
-        f'<!doctype html><html lang="ru" dir="ltr" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8">'
-        f'<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">'
-        f'<meta name="supported-color-schemes" content="dark"><title>{H(issue["subject"])}</title>'
-        f'<!--[if mso]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->'
-        f'<style>body{{margin:0;padding:0;background-color:{BG};}}h1,h2,p{{mso-line-height-rule:exactly;}}</style></head>'
-        f'<body style="margin:0;padding:0;background-color:{BG};"><div lang="ru" dir="ltr" style="margin:0;padding:0;background-color:{BG};">{hidden}'
-        f'<!--[if mso]><table role="presentation" border="0" cellpadding="0" cellspacing="0" align="center" width="{MAIL_WIDTH}"><tr><td><![endif]-->'
-        f'<div style="max-width:{MAIL_WIDTH}px;margin:0 auto;background-color:{BG};">'
-        + head(minutes) + rest
-        + "</div><!--[if mso]></td></tr></table><![endif]--></div></body></html>")
+    minutes = _minutes(head(1) + rest)
+    body = _mail_doc(issue["subject"], preheader, head(minutes) + rest)
 
     # Текстовая версия повторяет письмо: подпись на своей строке, под ней текст.
-    text = [" / ".join(x for x in ("NOWATER.TECH", issue["name"], number, period, reading(minutes)) if x), "",
+    text = [" / ".join(x for x in ("NOWATER.TECH", issue["name"], number, period, _reading(minutes)) if x), "",
             L["summary"], _display(c["essence"]), ""]
     text += [f"{n:02d} {short}" for n, short in tiles] + ([""] if tiles else [])
     text += [f"01 {_display(m['title'])}", m["what"], "", L["why"], m["why"]]
@@ -839,16 +888,310 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
     text += ["", "Весь выпуск на сайте", url, "", SIGNATURE, "NOWATER.TECH"]
     return {"period": issue["slug"], "url": url, "subject": issue["subject"], "html": body, "text": "\n".join(text) + "\n"}
 
+# ---------- внеочередной выпуск ----------
+# Поздравление, обзор года, письмо по особому поводу: выпуск вне недельного ритма, в файле стоит "kind": "special".
+# Путь тот же, что у еженедельного: ветка radar-issue/ПЕРИОД, контрольная копия, слияние, отправка.
+# Чем отличается:
+#   период любой, кроме ровно семи дней: адрес страницы не должен совпасть с адресом выпуска недели.
+#     Наблюдатель на сервере берет в работу выпуск, у которого конец периода - сегодня или не раньше 10 дней назад;
+#   вместо сигналов - приветствие (greeting), суть (summary) и пункты (items) с источниками в тексте;
+#   в конце слово автора (closing) и приглашение со ссылкой (invite). Поэтому ссылок в письме две:
+#     кнопка на страницу выпуска и ссылка приглашения. Идей фич, вопросов клиенту и сводной таблицы нет;
+#   оформление то же: три цвета, те же размеры шрифта, подпись на своей строке. В письмо идет первый абзац
+#     сути и каждого пункта, слово автора и приглашение идут целиком. Страница несет выпуск слово в слово.
+# Формат - radar/example-special.json.
+SPECIAL_LABELS = {
+    "summary": "Суть",
+    "items": "Главное",
+    "figure": "Цифра",
+    "closing": "Слово автора",
+    "invite": "Приглашение",
+    "limits": "Ограничения",
+    "button": "Весь выпуск на сайте",
+}
+SPECIAL_CSS = (
+    ".hello{margin:20px 0 0;font-size:clamp(20px,2.2vw,24px);line-height:1.35}.intro .hello+h1{margin-top:12px}"
+    ".cta{display:inline-block;margin-top:6px;border:1px solid #E4A9CE;padding:12px 20px;font-size:16px;line-height:22px;font-weight:700;text-decoration:none}"
+    "@media print{.cta{border-color:#999}}"
+)
+MAX_ITEMS = 6
+# Название выпуска стоит в шапке письма одной строкой рядом со временем чтения. На телефоне шириной 320 px
+# строка шапки - 272 px, время чтения занимает до 110 px: название длиннее 20 знаков выталкивает письмо за край.
+EDITION_LIMIT = 20
+
+
+def check_special(issue: Any) -> dict[str, Any]:
+    """Проверенный внеочередной выпуск или IssueError со всеми нарушениями сразу."""
+    problems: list[str] = []
+    if not isinstance(issue, dict):
+        raise IssueError("выпуск должен быть объектом JSON, как в radar/example-special.json")
+    period = issue.get("period") if isinstance(issue.get("period"), dict) else {}
+    start = _date(period.get("start"), "period.start", problems)
+    end = _date(period.get("end"), "period.end", problems)
+    if start and end and end < start:
+        problems.append("period: конец периода раньше начала")
+    if start and end and (end - start).days == 6:
+        problems.append("period: у внеочередного выпуска период не равен неделе, иначе адрес его страницы совпадет с выпуском недели")
+    subject = _text(issue.get("subject"), "subject", problems)
+    if subject and len(subject.split()) > 10:
+        problems.append("subject: тема длиннее 10 слов")
+    name = _text(issue.get("name") or "AI-радар", "name", problems)
+    edition = _text(issue.get("edition"), "edition", problems, heading=True)
+    if len(edition) > EDITION_LIMIT:
+        problems.append(f"edition: название выпуска длиннее {EDITION_LIMIT} знаков не помещается в шапку письма на телефоне")
+    clean: dict[str, Any] = {
+        "kind": "special",
+        "name": name,
+        "edition": f"{name}. {edition}",
+        "labels": _labels(issue.get("labels"), SPECIAL_LABELS, problems),
+        "audience": _text(issue.get("audience") or "Авито Товары", "audience", problems),
+        "subject": subject,
+        # Заголовок страницы, если он звучит иначе, чем тема письма: приветствие из темы на странице стоит своей строкой.
+        "title": _text(issue.get("title"), "title", problems, required=False) or subject,
+        "preheader": _text(issue.get("preheader"), "preheader", problems, required=False),
+        "period_label": _text(issue.get("period_label"), "period_label", problems, required=False, heading=True),
+        "greeting": _text(issue.get("greeting"), "greeting", problems, required=False, heading=True),
+        "summary": _text(issue.get("summary"), "summary", problems),
+        "limits": _text(issue.get("limits"), "limits", problems, required=False),
+        "items": [],
+        "closing": None,
+        "invite": None,
+    }
+    items = issue.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
+        problems.append(f"items: от 1 до {MAX_ITEMS} пунктов")
+        items = []
+    for n, item in enumerate(items, 1):
+        item = item if isinstance(item, dict) else {}
+        place = f"items[{n}]"
+        text = _text(item.get("text"), f"{place}.text", problems)
+        if text and not LINK.search(text):
+            problems.append(f"{place}.text: нужен источник ссылкой [текст](https://адрес) в тексте")
+        figure = item.get("figure")
+        if figure is not None:
+            figure = figure if isinstance(figure, dict) else {}
+            figure = {"value": _text(figure.get("value"), f"{place}.figure.value", problems, heading=True),
+                      "caption": _text(figure.get("caption"), f"{place}.figure.caption", problems, heading=True),
+                      "note": _text(figure.get("note"), f"{place}.figure.note", problems, required=False)}
+        clean["items"].append({
+            "title": _text(item.get("title"), f"{place}.title", problems),
+            "text": text,
+            "badge": _text(item.get("badge"), f"{place}.badge", problems, required=False),
+            "short": _text(item.get("short"), f"{place}.short", problems, required=False, heading=True),
+            "figure": figure,
+        })
+    if sum(1 for item in clean["items"] if item["figure"]) > 1:
+        problems.append("items: цифра стоит только у одного пункта")
+    closing = issue.get("closing")
+    if closing is not None:
+        closing = closing if isinstance(closing, dict) else {}
+        clean["closing"] = {"title": _text(closing.get("title"), "closing.title", problems, required=False),
+                            "text": _text(closing.get("text"), "closing.text", problems)}
+    invite = issue.get("invite")
+    if invite is not None:
+        invite = invite if isinstance(invite, dict) else {}
+        url = str(invite.get("url") or "").strip()
+        if not re.fullmatch(r"https://[^\s\"'<>]+", url):
+            problems.append("invite.url: нужна ссылка, начинающаяся с https://")
+        clean["invite"] = {"text": _text(invite.get("text"), "invite.text", problems), "url": url,
+                           "button": _text(invite.get("button"), "invite.button", problems, heading=True)}
+    if problems:
+        raise IssueError("Выпуск не собран, поправьте:\n- " + "\n- ".join(problems))
+    assert start and end
+    clean["start"], clean["end"] = start, end
+    clean["slug"] = f"{start:%d.%m}-{end:%d.%m.%y}"
+    clean["url"] = BASE_URL + clean["slug"]
+    clean["period_text"] = f"{_human_date(start, year=start.year != end.year)} - {_human_date(end)}"
+    return clean
+
+
+def _special_links(issue: dict[str, Any]) -> list[tuple[str, str]]:
+    """Источники внеочередного выпуска без повторов, в порядке появления на странице."""
+    found = LINK.findall(issue["summary"])
+    for item in issue["items"]:
+        found += LINK.findall(item["text"]) + LINK.findall((item["figure"] or {}).get("note", ""))
+    for part in (issue["closing"], issue["invite"]):
+        found += LINK.findall(part["text"]) if part else []
+    found += LINK.findall(issue["limits"])
+    seen: set[str] = set()
+    return [(title, url) for title, url in found if not (url in seen or seen.add(url))]
+
+
+def _special_period(issue: dict[str, Any], *, year: bool) -> str:
+    return issue["period_label"] or (_short_period(issue["start"], issue["end"]) + (f" {issue['end'].year}" if year else ""))
+
+
+def page_special(issue: dict[str, Any]) -> str:
+    L, items, closing, invite = issue["labels"], issue["items"], issue["closing"], issue["invite"]
+    edition = issue["edition"][len(issue["name"]) + 2:]
+    period = _special_period(issue, year=True)
+
+    def label(text: str, tag: str = "p") -> str:
+        return f'<{tag} class="label">{H(text)}</{tag}>'
+
+    def tags(badge: str, tag: str = "p") -> str:
+        return f'<{tag} class="tags"><span class="tag">{H(badge)}</span></{tag}>' if badge else ""
+
+    def lead(text: str) -> str:
+        parts = _lines(text)
+        return (f'<p class="thesis">{_rich(parts[0])}</p>' if parts else "") + "".join(f"<p>{_rich(part)}</p>" for part in parts[1:])
+
+    # Первый экран: приветствие, заголовок, суть, карта выпуска.
+    summary = _lines(issue["summary"])
+    intro = ('<div class="intro">' + label(" · ".join((edition, period)))
+             + (f'<p class="hello">{_typo(issue["greeting"], tail=True)}</p>' if issue["greeting"] else "")
+             + f'<h1>{_typo(issue["title"], tail=True, dash=H1_DASH_LIMIT)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
+             + "".join(f"<p>{_rich(part)}</p>" for part in summary[1:]) + "</div>")
+
+    def tile(anchor: str, kind: str, inner: str) -> str:
+        return f'<a class="tile{kind}" href="#{anchor}">{inner}</a>'
+
+    # Первый пункт - большая плитка с первой фразой, остальные - малые. Цифра и слово автора - свои плитки.
+    tiles = [tile("item-1", " tile-hero", tags(items[0]["badge"], "span") + f'<span class="t">{_typo(items[0]["title"])}</span>'
+                  f'<span class="d">{_typo(_first_sentence(_essence(items[0]["text"])))}</span><span class="n">01</span>')]
+    tiles += [tile(f"item-{n}", "", tags(item["badge"], "span") + f'<span class="t">{_typo(item["title"])}</span><span class="n">{n:02d}</span>')
+              for n, item in enumerate(items[1:], 2)]
+    figure_of = next((n for n, item in enumerate(items, 1) if item["figure"]), 0)
+    if figure_of:
+        f = items[figure_of - 1]["figure"]
+        tiles.append(tile("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
+                          f'<span class="d">{_typo(f["caption"], dash=0)}</span><span class="n">{H(L["figure"])}</span>'))
+    if len(tiles) % 2 == 0 and closing:  # малых плиток нечетное число: ряд дополняет плитка слова автора
+        tiles.append(tile("closing", "", f'<span class="t">{_typo(closing["title"] or L["closing"])}</span><span class="n">{H(L["closing"])}</span>'))
+    bento = '<nav class="bento" aria-label="Карта выпуска">' + "".join(tiles) + "</nav>"
+
+    def part(n: int, item: dict[str, Any]) -> str:
+        kick = f"{n:02d} · {item['short']}" if item["short"] else f"{n:02d}"
+        figure = ""
+        if item["figure"]:
+            f = item["figure"]
+            figure = (f'<div class="figure" id="figure">{label(L["figure"])}<p class="value">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
+                      f'<p class="caption">{_typo(f["caption"])}</p>' + (_p(f["note"]) if f["note"] else "") + "</div>")
+        return (f'<section class="part" id="item-{n}">{label(kick)}{tags(item["badge"])}<h2>{_typo(item["title"], tail=True)}</h2>'
+                f'{lead(item["text"])}{figure}</section>')
+
+    links = _special_links(issue)
+    read = '<div id="items">' + "".join(part(n, item) for n, item in enumerate(items, 1)) + "</div>"
+    if closing:
+        read += (f'<section class="part" id="closing">{label(L["closing"])}'
+                 + (f'<h2>{_typo(closing["title"], tail=True)}</h2>' if closing["title"] else "") + lead(closing["text"]) + "</section>")
+    if invite:
+        read += (f'<section class="part" id="invite">{label(L["invite"])}{_p(invite["text"])}'
+                 f'<p><a class="cta" href="{H(invite["url"], quote=True)}" target="_blank" rel="noopener noreferrer">{_typo(invite["button"])} &rarr;</a></p></section>')
+    if issue["limits"]:
+        read += f'<section class="part" id="limits">{label(L["limits"])}{_p(issue["limits"])}</section>'
+    if links:
+        read += (f'<section class="part" id="sources">{label("Источники")}<ol class="src">'
+                 + "".join(f'<li><a href="{H(url, quote=True)}" target="_blank" rel="noopener noreferrer">{_typo(title)}</a></li>' for title, url in links)
+                 + "</ol></section>")
+
+    toc = [(f"item-{n}", f"{n:02d}", item["title"]) for n, item in enumerate(items, 1)]
+    toc += [("closing", "", closing["title"] or L["closing"])] if closing else []
+    toc += [("invite", "", L["invite"])] if invite else []
+    toc += ([("limits", "", L["limits"])] if issue["limits"] else []) + ([("sources", "", "Источники")] if links else [])
+    nav = ('<nav class="toc" aria-label="Содержание">' + label("Содержание") + "<ol>"
+           + "".join(f'<li><a href="#{anchor}"><span class="k">{n}</span><span>{_typo(text)}</span></a></li>' for anchor, n, text in toc) + "</ol></nav>")
+    return _page_doc(issue, period, intro, bento, nav, read, SPECIAL_CSS)
+
+
+def mail_special(issue: dict[str, Any]) -> dict[str, str]:
+    url, L, closing, invite = issue["url"], issue["labels"], issue["closing"], issue["invite"]
+    edition = issue["edition"][len(issue["name"]) + 2:]
+    period = _special_period(issue, year=False)
+    essence_text = _essence(issue["summary"])
+    preheader = issue["preheader"] or essence_text
+    # В письмо идет первый абзац каждого пункта без ссылок на источники. Слова выпуска не меняются.
+    items = [{"n": n, "title": item["title"], "badge": item["badge"], "text": _essence(item["text"]),
+              "figure": {**item["figure"], "note": _essence(item["figure"]["note"]) if item["figure"]["note"] else ""} if item["figure"] else None}
+             for n, item in enumerate(issue["items"], 1)]
+    shorts = [item["short"] for item in issue["items"]]
+    tiles = list(enumerate(shorts, 1)) if all(shorts) else []
+
+    # В шапке два сведения: название выпуска и время чтения. Период стоит на странице и в текстовой версии:
+    # три сведения с длинным названием на телефоне в строку не помещаются.
+    def head(minutes: int) -> str:
+        return _mail_head(issue["name"], [edition, _reading(minutes)])
+
+    # --- приветствие и суть: приветствие своей строкой, суть - самая крупная фраза письма ---
+    greeting = f'<p style="margin:0;{_font(20, 28, 700)}">{_soft(_display(issue["greeting"]), tail=True)}</p>' if issue["greeting"] else ""
+    essence = _zone(
+        greeting + _label(L["summary"], top=28 if greeting else 0)
+        + f'<p style="margin:8px 0 0 0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_soft(_display(essence_text), tail=True)}</p>', top=48)
+
+    # --- пункты: номер и метка, заголовок-вывод, первый абзац, у одного из пунктов цифра ---
+    def row(item: dict[str, Any], first: bool) -> str:
+        kick = f"{item['n']:02d}" + (f" {item['badge']}" if item["badge"] else "")
+        top = (24 if L["items"] else 0) if first else 48
+        return (f'<p style="margin:{top}px 0 0 0;{_font(13, 18, 700, ACCENT)}">{H(kick).replace(" ", NBSP, 1)}</p>'
+                f'<h2 style="margin:8px 0 0 0;{_font(20, 26, 700)}">{_typo(_display(item["title"]), tail=True)}</h2>'
+                + _body(item["text"]) + (_mail_figure(L["figure"], item["figure"]) if item["figure"] else ""))
+
+    item_list = _zone((_label(L["items"]) if L["items"] else "") + "".join(row(item, i == 0) for i, item in enumerate(items)), top=56)
+
+    # --- слово автора: отдельный блок с линией слева, идет в письмо целиком ---
+    closing_block = ""
+    if closing:
+        inner = _label(L["closing"]) if L["closing"] else ""
+        if closing["title"]:
+            inner += f'<p style="margin:{8 if inner else 0}px 0 0 0;{_font(20, 28, 700)}">{_soft(_display(closing["title"]), tail=True)}</p>'
+        inner += _body(_visible(closing["text"]), top=12 if inner else 0)
+        closing_block = _zone(_panel(inner, top=0), top=56)
+
+    button = _mail_button(url, _typo(L["button"]))
+
+    # --- приглашение: текст и вторая ссылка письма, кнопка с рамкой, чтобы не спорить с кнопкой на страницу ---
+    invite_block = ""
+    if invite:
+        invite_block = _zone(
+            (_label(L["invite"]) if L["invite"] else "") + _body(_visible(invite["text"]), top=8 if L["invite"] else 0)
+            + f'<table {TABLE} style="margin-top:20px;"><tr><td align="center" style="border:1px solid {ACCENT};mso-padding-alt:17px 20px;">'
+            f'<a href="{H(invite["url"], quote=True)}" target="_blank" style="display:block;padding:17px 20px;{_font(17, 22, 700, ACCENT)}text-decoration:none;mso-padding-alt:0;">'
+            f'{_typo(invite["button"])} &rarr;</a></td></tr></table>', top=48)
+
+    rest = essence + _mail_map(tiles) + item_list + closing_block + button + invite_block + _mail_sign()
+    minutes = _minutes(head(1) + rest)
+    body = _mail_doc(issue["subject"], preheader, head(minutes) + rest)
+
+    # Текстовая версия повторяет письмо: подпись на своей строке, под ней текст.
+    text = [" / ".join(("NOWATER.TECH", issue["name"], edition, period, _reading(minutes))), ""]
+    text += [_display(issue["greeting"]), ""] if issue["greeting"] else []
+    text += [L["summary"], _display(essence_text), ""]
+    text += [f"{n:02d} {short}" for n, short in tiles] + ([""] if tiles else [])
+    text += [L["items"]] if L["items"] else []
+    for item in items:
+        text += ["", f"{item['n']:02d}" + (f" {item['badge']}" if item["badge"] else ""), _display(item["title"]), item["text"]]
+        if item["figure"]:
+            f = item["figure"]
+            text += ["", L["figure"], f["value"], _display(f["caption"])] + ([_display(f["note"])] if f["note"] else [])
+    if closing:
+        text += [""] + ([L["closing"]] if L["closing"] else []) + ([_display(closing["title"])] if closing["title"] else []) + _lines(_visible(closing["text"]))
+    text += ["", L["button"], url]
+    if invite:
+        text += [""] + ([L["invite"]] if L["invite"] else []) + _lines(_visible(invite["text"])) + [invite["button"], invite["url"]]
+    text += ["", SIGNATURE, "NOWATER.TECH"]
+    return {"period": issue["slug"], "url": url, "subject": issue["subject"], "html": body, "text": "\n".join(text) + "\n"}
+
+
+def build(data: Any) -> tuple[dict[str, Any], str, dict[str, str]]:
+    """Проверенный выпуск, его страница и письмо. Вид выпуска стоит в поле kind: без него выпуск еженедельный."""
+    kind = data.get("kind") if isinstance(data, dict) else None
+    if kind not in (None, "special"):
+        raise IssueError(f"kind: такого вида выпуска нет (\"{kind}\"), есть special - внеочередной выпуск")
+    if kind == "special":
+        issue = check_special(data)
+        return issue, page_special(issue), mail_special(issue)
+    issue = check(data)
+    return issue, page(issue), mail(issue)
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Страница и письмо AI-радара из JSON выпуска")
-    parser.add_argument("issue", type=Path, help="файл выпуска в формате radar/example-issue.json")
+    parser.add_argument("issue", type=Path, help="файл выпуска в формате radar/example-issue.json или radar/example-special.json")
     parser.add_argument("--out", type=Path, required=True, help="папка для page.html, mail.json и mail-preview.html")
     args = parser.parse_args(argv)
     try:
-        issue = check(json.loads(args.issue.read_text(encoding="utf-8")))
-        page_html = brand(page(issue), issue["url"])
-        letter = mail(issue)
+        issue, page_html, letter = build(json.loads(args.issue.read_text(encoding="utf-8")))
+        page_html = brand(page_html, issue["url"])
     except (IssueError, OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
