@@ -68,6 +68,44 @@ async function telegramHook(request: Request): Promise<Response | null> {
 }
 
 /**
+ * Отписка от "Дайджеста ИИ" в одно нажатие. Почтовая программа сама шлет POST на
+ * ссылку из заголовка List-Unsubscribe (RFC 8058), и человеку не нужно открывать
+ * сайт. У роутера на этот адрес есть только страница, поэтому запрос перехватываем
+ * здесь. Серверные функции ходят на свой адрес и сюда не попадают.
+ */
+const DIGEST_UNSUBSCRIBE = "/digest/otpiska";
+
+async function digestOneClick(request: Request): Promise<Response | null> {
+  if (request.method !== "POST") return null;
+  let pathname: string;
+  try {
+    pathname = new URL(request.url).pathname;
+  } catch {
+    return null;
+  }
+  if (pathname !== DIGEST_UNSUBSCRIBE) return null;
+  const { oneClick } = await import("./lib/server-digest-store");
+  return oneClick(request);
+}
+
+/**
+ * Сроки хранения адресов "Дайджеста ИИ" названы в политике: неподтвержденный адрес живет
+ * 7 дней, копия списка - 14. Уборка идет по часам, а не по заявкам, иначе в тихую неделю
+ * адрес пролежал бы дольше. Первый запуск - с первым запросом после старта сервера.
+ */
+const DIGEST_SWEEP_EVERY = 6 * 3600 * 1000;
+let digestSweep: ReturnType<typeof setInterval> | undefined;
+
+function keepDigestTidy(): void {
+  if (digestSweep) return;
+  const run = () =>
+    void import("./lib/server-digest-store").then((store) => store.sweep()).catch(console.error);
+  digestSweep = setInterval(run, DIGEST_SWEEP_EVERY);
+  digestSweep.unref?.();
+  run();
+}
+
+/**
  * Заголовки кэша. Без них браузер кэширует HTML по «эвристике» — и человек
  * после выкатки видит старый кабинет, пока не догадается нажать Ctrl+Shift+R.
  * Догадываться он не обязан: HTML всегда перепроверяется (no-cache), а файлы
@@ -105,7 +143,8 @@ function withCacheHeaders(request: Request, response: Response): Response {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
-      const hook = await telegramHook(request);
+      keepDigestTidy();
+      const hook = (await telegramHook(request)) ?? (await digestOneClick(request));
       if (hook) return hook;
 
       const handler = await getServerEntry();

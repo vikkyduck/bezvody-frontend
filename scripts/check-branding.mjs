@@ -148,7 +148,10 @@ const allAliases = [...nginx.matchAll(/\balias\s+([^;\s]+\.html)\s*;/g)].map(mat
 // Еженедельный AI-радар: один адрес по шаблону, страницы кладет шлюз nowater-radar (radar/README.md).
 const weekly = allAliases.filter(alias => alias.includes("$"))
 const aliases = allAliases.filter(alias => !alias.includes("$"))
-for (const alias of weekly) check(alias === "/var/www/nowater-reports/radar/avito-goods-$1.html", `Unexpected template report alias: ${alias}`)
+// Выпуски "Дайджеста ИИ" - второй адрес по шаблону, страницы кладет шлюз nowater-digest (digest/README.md).
+const templateAliases = ["/var/www/nowater-reports/radar/avito-goods-$1.html", "/var/www/nowater-reports/digest/$1.html"]
+for (const alias of weekly) check(templateAliases.includes(alias), `Unexpected template report alias: ${alias}`)
+for (const alias of templateAliases) check(weekly.includes(alias), `Template report alias is missing: ${alias}`)
 for (const alias of aliases) check(publications.some(report => report.remote_file === alias), `Published nginx report alias is not registered: ${alias}`)
 for (const report of publications) check(aliases.includes(report.remote_file), `Report has no corresponding nginx alias: ${report.source}`)
 
@@ -156,6 +159,9 @@ const generator = await readFile(resolve(projectRoot, "reports/avito-goods-2026-
 check(generator.includes("brand-publications.mjs") && generator.includes("--stdin"), "Report generator must pass new HTML through shared branding")
 const weeklyGenerator = await readFile(resolve(projectRoot, "radar/render.py"), "utf8")
 check(weeklyGenerator.includes("brand-publications.mjs") && weeklyGenerator.includes("--stdin"), "Weekly radar generator must pass new HTML through shared branding")
+// Сборщик дайджеста берет оформление у сборщика радара: своей копии вызова в нем нет.
+const digestGenerator = await readFile(resolve(projectRoot, "digest/render.py"), "utf8")
+check(digestGenerator.includes("R.brand(page(issue)"), "Digest generator must pass new HTML through shared branding")
 
 if (failures.length) {
   console.error(failures.map(message => `Branding check failed: ${message}`).join("\n"))

@@ -7,6 +7,7 @@ import { AgentSetup } from "@/components/AgentSetup";
 import { Chevron, Reveal } from "@/components/bv/Reveal";
 import { agents } from "@/lib/shtab-data";
 import { Conversations } from "@/components/Conversations";
+import { DigestSubscribers } from "@/components/DigestSubscribers";
 import { Reports } from "@/components/Reports";
 import { Spend } from "@/components/Spend";
 import {
@@ -40,6 +41,7 @@ const tabs = [
   { key: "reports", label: "Отчёты" },
   { key: "agents", label: "Агенты" },
   { key: "spend", label: "Расходы" },
+  { key: "digest", label: "Дайджест" },
   { key: "overview", label: "Обзор" },
 ] as const;
 type TabKey = (typeof tabs)[number]["key"];
@@ -89,6 +91,7 @@ function Body() {
         {tab === "people" ? <People /> : null}
         {tab === "reports" ? <Reports /> : null}
         {tab === "spend" ? <Spend /> : null}
+        {tab === "digest" ? <DigestSubscribers /> : null}
         {tab === "agents" ? <AgentSetup /> : null}
         {tab === "overview" ? <Overview /> : null}
       </div>
