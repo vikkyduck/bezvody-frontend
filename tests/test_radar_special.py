@@ -119,7 +119,7 @@ class SpecialIssueTest(unittest.TestCase):
         sizes = set(int(x) for x in re.findall(r"font-size:(\d+)px", letter)) - {0}
         self.assertLessEqual(sizes, {13, 17, 20, 26, 36})
         # Подпись стоит на своей строке, текст начинается с новой. Приветствие и суть идут без точки в конце.
-        self.assertRegex(letter, r">Коллеги, пример приветствия одной&nbsp;строкой</p><p [^>]*>Суть</p>")
+        self.assertRegex(letter, r">Коллеги, пример приветствия одной&nbsp;строкой</h1><p [^>]*>Суть</p>")
         self.assertRegex(letter, r">Пример подписи приглашения</p><p [^>]*>Пример приглашения")
         self.assertNotIn("из выпуска.</p>", letter)
         # В шапке название выпуска и время чтения: период с длинным названием на телефоне в строку не помещается.
@@ -135,7 +135,7 @@ class SpecialIssueTest(unittest.TestCase):
     def test_page_has_its_sections_and_is_hidden_from_search(self):
         page = render.build(EXAMPLE)[1]
         self.assertIn('<meta name="robots" content="noindex, nofollow">', page)
-        self.assertEqual(page.count("<h1>"), 1)
+        self.assertEqual(len(re.findall(r"<h1[ >]", page)), 1)
         for anchor in ("items", "item-1", "item-2", "figure", "closing", "invite", "limits", "sources"):
             self.assertIn(f'id="{anchor}"', page)
         for anchor in ("item-1", "item-2", "closing", "invite", "limits", "sources"):
@@ -148,7 +148,10 @@ class SpecialIssueTest(unittest.TestCase):
         self.assertIn("Пример заголовка страницы", visible(page))
         plain = copy.deepcopy(EXAMPLE)
         del plain["title"]
-        self.assertIn(f"<h1>{render._typo(EXAMPLE['subject'], tail=True, dash=render.H1_DASH_LIMIT)}</h1>", render.build(plain)[1])
+        subject = render._typo(EXAMPLE["subject"], tail=True, dash=render.H1_DASH_LIMIT)
+        self.assertIn(f'<h2 class="about">{subject}</h2>', render.build(plain)[1])
+        del plain["greeting"]
+        self.assertIn(f"<h1>{subject}</h1>", render.build(plain)[1])
         # Три цвета текста и фон: серого на странице для экрана нет.
         screen = page[:page.index("@media print")]
         colors = set(c.upper() for c in re.findall(r"(?<![-\w])color:(#[0-9A-Fa-f]{6})", screen))
@@ -189,6 +192,53 @@ class SpecialIssueTest(unittest.TestCase):
         marked["closing"]["text"] = "Все идет своим чередом; так и должно быть."
         self.refused(marked, "closing.text: точка с запятой")
         self.refused({**EXAMPLE, "labels": {"main": "Главный сигнал"}}, "labels.main: такой подписи нет")
+
+    def test_greeting_is_the_main_line_of_the_letter_and_the_page(self):
+        festive = copy.deepcopy(EXAMPLE)
+        festive["greeting"] = "Коллеги, с праздником вас! Пусть планы сбудутся! Спасибо за работу"
+        _, page, letter = render.build(festive)
+        # Письмо: первая фраза приветствия - самая крупная строка, остальные под ней, каждая с новой строки.
+        # Суть обзора идет ниже и на ступень меньше приветствия.
+        found = re.search(r'<h1 style="([^"]*)">(.*?)</h1><p style="([^"]*)">(.*?)</p><p [^>]*>Суть</p><p style="([^"]*)">', body(letter["html"]))
+        self.assertIsNotNone(found)
+        self.assertIn("font-size:36px", found.group(1))
+        self.assertEqual(visible(found.group(2)), "Коллеги, с праздником вас!")
+        self.assertIn("font-size:26px", found.group(3))
+        self.assertEqual([visible(line) for line in found.group(4).split("<br>")], ["Пусть планы сбудутся!", "Спасибо за работу"])
+        self.assertIn("font-size:20px", found.group(5))
+        lines = letter["text"].split("\n")
+        self.assertEqual(lines[2:6], ["Коллеги, с праздником вас!", "Пусть планы сбудутся!", "Спасибо за работу", ""])
+        # Страница: первая фраза - единственный главный заголовок, остальные строки под ней, заголовок обзора - вторым уровнем.
+        top = page[page.index('<div class="intro">'):page.index('<nav class="bento"')]
+        order = [top.index(mark) for mark in ('<h1 class="hello">', '<p class="wishes">', '<p class="label">Суть</p>', '<h2 class="about">', '<p class="essence">')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(visible(re.search(r'<h1 class="hello">(.*?)</h1>', top).group(1)), "Коллеги, с праздником вас!")
+        self.assertEqual([visible(line) for line in re.search(r'<p class="wishes">(.*?)</p>', top).group(1).split("<br>")],
+                         ["Пусть планы сбудутся!", "Спасибо за работу"])
+        # Приветствие из одной фразы: строк под заголовком нет.
+        one = render.build(EXAMPLE)[1]
+        self.assertIn('<h1 class="hello">', one)
+        self.assertNotIn('<p class="wishes">', one)
+        # Без приветствия главный заголовок страницы - заголовок обзора, а суть - самая крупная фраза письма.
+        plain = copy.deepcopy(EXAMPLE)
+        del plain["greeting"]
+        _, page, letter = render.build(plain)
+        self.assertNotIn("<h1", body(letter["html"]))
+        self.assertRegex(body(letter["html"]), r'>Суть</p><p style="[^"]*font-size:26px')
+        self.assertRegex(page, r"<h1>Пример заголовка страницы")
+        self.assertNotIn('class="about"', page[page.index('<div class="intro">'):])
+
+    def test_long_word_in_the_greeting_is_refused(self):
+        # Первая фраза стоит шрифтом 36 px, остальные - 26 px: длинное слово на телефоне не поместится в строку.
+        loud = copy.deepcopy(EXAMPLE)
+        loud["greeting"] = "Коллеги, поздравительнейшее слово"
+        self.refused(loud, 'greeting: слово "поздравительнейшее" длиннее 12 знаков')
+        calm = copy.deepcopy(EXAMPLE)
+        calm["greeting"] = "Коллеги, привет! Высокопроизводительного года"
+        self.refused(calm, 'greeting: слово "Высокопроизводительного" длиннее 16 знаков')
+        fine = copy.deepcopy(EXAMPLE)
+        fine["greeting"] = "Коллеги, привет! Пусть сотрудничество растет"
+        render.build(fine)
 
     def test_last_row_of_the_page_map_is_filled_to_the_edge(self):
         def classes(issue: dict) -> list[str]:
