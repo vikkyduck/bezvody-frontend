@@ -100,16 +100,17 @@ class SpecialIssueTest(unittest.TestCase):
         letter = render.build(EXAMPLE)[2]
         shown = visible(body(letter["html"]))
         for text in ("Коллеги, пример приветствия одной строкой", "Пример сути одной фразой: что читатель должен унести из выпуска",
-                     "Первый абзац пункта идет в письмо.", "Первый абзац второго пункта.",
+                     "Пример подписи над пунктами", "Первый абзац пункта идет в письмо.", "Первый абзац второго пункта.",
                      "Пример первого абзаца: слово автора идет в письмо целиком.", "Пример второго абзаца.",
-                     "Пример приглашения: куда и зачем зовет автор.", "Опора первая", "42%"):
+                     "Пример приглашения: куда и зачем зовет автор.", "42%"):
             self.assertIn(text, shown)
         # Вторые абзацы, источники и ограничения читаются на странице.
         for text in ("Подробности читаются на странице", "Второй абзац сути", "Пример источника", "Пример ограничений"):
             self.assertNotIn(text, shown)
             self.assertNotIn(text, letter["text"])
         # Текстовая версия несет те же слова и обе ссылки.
-        for text in ("Коллеги, пример приветствия одной строкой", "Первый абзац пункта идет в письмо.", "Пример второго абзаца.", "Пример подписи ссылки"):
+        for text in ("Коллеги, пример приветствия одной строкой", "Пример подписи над пунктами", "Первый абзац пункта идет в письмо.",
+                     "Пример второго абзаца.", "Пример подписи ссылки"):
             self.assertIn(text, letter["text"])
 
     def test_letter_keeps_the_approved_look(self):
@@ -118,14 +119,20 @@ class SpecialIssueTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"(?<![-\w])color:(#[0-9A-Fa-f]{6})", letter)), {render.INK, render.ACCENT, render.BG})
         sizes = set(int(x) for x in re.findall(r"font-size:(\d+)px", letter)) - {0}
         self.assertLessEqual(sizes, {13, 17, 20, 26, 36})
-        # Подпись стоит на своей строке, текст начинается с новой. Приветствие и суть идут без точки в конце.
-        self.assertRegex(letter, r">Коллеги, пример приветствия одной&nbsp;строкой</h1><p [^>]*>Суть</p>")
+        # После приветствия идет вступление обычным абзацем, подписи над ним нет. Приветствие стоит без точки в конце.
+        self.assertRegex(letter, r">Коллеги, пример приветствия одной&nbsp;строкой</h1><p [^>]*font-size:17px[^>]*>Пример сути")
+        self.assertNotIn(">Суть<", letter)
         self.assertRegex(letter, r">Пример подписи приглашения</p><p [^>]*>Пример приглашения")
-        self.assertNotIn("из выпуска.</p>", letter)
-        # В шапке название выпуска и время чтения: период с длинным названием на телефоне в строку не помещается.
+        # Подпись над пунктами - заголовок второго уровня, под ним номер с меткой и заголовок-вывод пункта.
+        self.assertRegex(letter, r'<h2 style="[^"]*font-size:26px[^"]*">Пример подписи над&nbsp;пунктами</h2>'
+                                 r'<p style="[^"]*font-size:13px[^"]*">01&nbsp;пример метки</p><h2 style="[^"]*font-size:20px')
+        # В шапке знак и название выпуска, оба у левого края. Периода и времени чтения в ней нет.
         head = visible(letter[:letter.index("Коллеги")])
-        self.assertIn("Особый выпуск", head)
-        self.assertNotIn("2026 год", head)
+        self.assertEqual(head.split(), ["NOWATER.TECH", "AI-радар.", "Особый", "выпуск"])
+        # Весь текст письма стоит на одной левой линии: у правого края ничего нет, по центру - только кнопки.
+        self.assertNotIn('align="right"', letter)
+        # Карты плиток в письме нет: пункты идут сразу под своей подписью.
+        self.assertNotIn("border-top:2px solid", letter)
         # Свои слова сборщика - без команд читателю.
         shown = visible(letter)
         self.assertIn("Весь выпуск на сайте", shown)
@@ -136,26 +143,48 @@ class SpecialIssueTest(unittest.TestCase):
         page = render.build(EXAMPLE)[1]
         self.assertIn('<meta name="robots" content="noindex, nofollow">', page)
         self.assertEqual(len(re.findall(r"<h1[ >]", page)), 1)
-        for anchor in ("items", "item-1", "item-2", "figure", "closing", "invite", "limits", "sources"):
+        for anchor in ("item-1", "item-2", "figure", "closing", "invite", "limits", "sources"):
             self.assertIn(f'id="{anchor}"', page)
-        for anchor in ("item-1", "item-2", "closing", "invite", "limits", "sources"):
-            self.assertIn(f'<li><a href="#{anchor}"><span class="k">', page)
-        self.assertIn('<a class="tile tile-hero" href="#item-1">', page)
-        self.assertIn('<a class="tile tile-figure" href="#figure">', page)
-        # Первая фраза большой плитки идет без источника в скобках.
-        self.assertIn('<span class="d">Первый абзац пункта идет в&nbsp;письмо.</span>', page)
-        # Заголовок страницы свой, если он дан, иначе это тема письма.
-        self.assertIn("Пример заголовка страницы", visible(page))
+        # Заголовок обзора: с приветствием он стоит вторым уровнем над вступлением, если дан. Если не дан, его нет.
+        title = render._typo(EXAMPLE["title"], tail=True)
+        self.assertIn(f'<div class="lead"><h2>{title}</h2><p>', page)
         plain = copy.deepcopy(EXAMPLE)
         del plain["title"]
-        subject = render._typo(EXAMPLE["subject"], tail=True, dash=render.H1_DASH_LIMIT)
-        self.assertIn(f'<h2 class="about">{subject}</h2>', render.build(plain)[1])
+        self.assertIn('<div class="lead"><p>', render.build(plain)[1])
+        # Без приветствия заголовок страницы - заголовок обзора, а если его нет - тема письма.
         del plain["greeting"]
-        self.assertIn(f"<h1>{subject}</h1>", render.build(plain)[1])
+        subject = render._typo(EXAMPLE["subject"], tail=True, dash=render.H1_DASH_LIMIT)
+        self.assertIn(f'<div class="hero"><h1>{subject}</h1></div>', render.build(plain)[1])
+        plain["title"] = EXAMPLE["title"]
+        self.assertIn(f'<h1>{render._typo(EXAMPLE["title"], tail=True, dash=render.H1_DASH_LIMIT)}</h1>', render.build(plain)[1])
         # Три цвета текста и фон: серого на странице для экрана нет.
         screen = page[:page.index("@media print")]
         colors = set(c.upper() for c in re.findall(r"(?<![-\w])color:(#[0-9A-Fa-f]{6})", screen))
         self.assertEqual(colors, {render.INK, render.ACCENT, render.BG})
+
+    def test_page_is_one_column_with_one_left_line(self):
+        page = render.build(EXAMPLE)[1]
+        main = page[page.index('<main class="wrap"'):page.index("<footer>")]
+        # Порядок колонки: приветствие, вступление, список пунктов, текст. Все это - прямые части одной колонки.
+        order = [main.index(mark) for mark in ('<div class="hero">', '<div class="lead">', '<nav class="list"', '<article class="read">')]
+        self.assertEqual(order, sorted(order))
+        # Список пунктов под своей подписью - оглавление страницы: номер, заголовок-вывод, ссылка на пункт.
+        self.assertIn('<nav class="list" aria-label="Содержание"><h2>Пример подписи над&nbsp;пунктами</h2><ol>', main)
+        self.assertEqual(re.findall(r'<li><a href="#([^"]+)"><span class="k">(\d\d)</span><span class="t">', main),
+                         [("item-1", "01"), ("item-2", "02")])
+        # Карты плиток, бокового оглавления, меток в рамках и подписи над вступлением нет.
+        for gone in ('class="tile', 'class="bento"', 'class="toc"', 'class="layout"', 'class="tag"', 'class="tags"', ">Суть<"):
+            self.assertNotIn(gone, page)
+        # Над заголовком пункта одна строка: номер и метка.
+        self.assertIn('<section class="part" id="item-1"><p class="label">01 · пример метки</p><h2>', main)
+        self.assertIn('<section class="part" id="item-2"><p class="label">02</p><h2>', main)
+        # Шапка и колонка одной ширины, сведения в шапке стоят у левого края рядом со знаком, без времени чтения.
+        self.assertIn(".top-in,.wrap{max-width:728px}.top-in{justify-content:flex-start;", page)
+        head = visible(page[page.index('<header class="top">'):page.index("</header>")])
+        self.assertEqual(head.split(), ["NOWATER.TECH", "AI-радар", "Особый", "выпуск", "2026", "год"])
+        # Правила страницы недели на страницу внеочередного выпуска не попадают.
+        for weekly in (".bento{", ".toc{", ".layout{", ".tile{"):
+            self.assertNotIn(weekly, page)
 
     def test_period_is_not_a_week_and_edition_fits_the_head(self):
         week = copy.deepcopy(EXAMPLE)
@@ -195,78 +224,73 @@ class SpecialIssueTest(unittest.TestCase):
 
     def test_greeting_is_the_main_line_of_the_letter_and_the_page(self):
         festive = copy.deepcopy(EXAMPLE)
-        festive["greeting"] = "Коллеги, с праздником вас! Пусть планы сбудутся! Спасибо за работу"
+        festive["greeting"] = "Коллеги, с праздником вас\nИ пусть планы сбудутся!\nСпасибо за работу ♥"
         _, page, letter = render.build(festive)
-        # Письмо: первая фраза приветствия - самая крупная строка, остальные под ней, каждая с новой строки.
-        # Суть обзора идет ниже и на ступень меньше приветствия.
-        found = re.search(r'<h1 style="([^"]*)">(.*?)</h1><p style="([^"]*)">(.*?)</p><p [^>]*>Суть</p><p style="([^"]*)">', body(letter["html"]))
+        lines = ["Коллеги, с праздником вас", "И пусть планы сбудутся!", "Спасибо за работу"]
+        # Письмо: первая строка приветствия - самая крупная строка письма, остальные под ней, каждая своим абзацем.
+        found = re.search(r'<h1 style="([^"]*)">(.*?)</h1><p style="([^"]*)">(.*?)</p><p style="([^"]*)">(.*?)</p><p style="([^"]*)">Пример сути',
+                          body(letter["html"]))
         self.assertIsNotNone(found)
         self.assertIn("font-size:36px", found.group(1))
-        self.assertEqual(visible(found.group(2)), "Коллеги, с праздником вас!")
-        self.assertIn("font-size:26px", found.group(3))
-        self.assertEqual([visible(line) for line in found.group(4).split("<br>")], ["Пусть планы сбудутся!", "Спасибо за работу"])
+        self.assertIn("font-size:20px", found.group(3))
         self.assertIn("font-size:20px", found.group(5))
-        lines = letter["text"].split("\n")
-        self.assertEqual(lines[2:6], ["Коллеги, с праздником вас!", "Пусть планы сбудутся!", "Спасибо за работу", ""])
-        # Страница: первая фраза - единственный главный заголовок, остальные строки под ней, заголовок обзора - вторым уровнем.
-        top = page[page.index('<div class="intro">'):page.index('<nav class="bento"')]
-        order = [top.index(mark) for mark in ('<h1 class="hello">', '<p class="wishes">', '<p class="label">Суть</p>', '<h2 class="about">', '<p class="essence">')]
-        self.assertEqual(order, sorted(order))
-        self.assertEqual(visible(re.search(r'<h1 class="hello">(.*?)</h1>', top).group(1)), "Коллеги, с праздником вас!")
-        self.assertEqual([visible(line) for line in re.search(r'<p class="wishes">(.*?)</p>', top).group(1).split("<br>")],
-                         ["Пусть планы сбудутся!", "Спасибо за работу"])
+        self.assertIn("font-size:17px", found.group(7))
+        self.assertEqual([visible(found.group(n)).replace("♥", "").strip() for n in (2, 4, 6)], lines)
+        # Сердце в письме - знак текста цвета акцента, привязанный к последнему слову строки.
+        self.assertTrue(found.group(6).endswith(f'работу&nbsp;<span style="color:{render.ACCENT};">&#9829;</span>'))
+        self.assertEqual(letter["text"].split("\n")[2:6], lines[:2] + ["Спасибо за работу ♥", ""])
+        # Страница: первая строка - единственный главный заголовок, остальные строки под ней, вступление ниже.
+        top = page[page.index('<div class="hero">'):page.index('<nav class="list"')]
+        self.assertEqual(visible(re.search(r"<h1>(.*?)</h1>", top).group(1)), lines[0])
+        wishes = re.findall(r'<p class="wish">(.*?)</p>', top)
+        self.assertEqual([visible(wish).strip() for wish in wishes], lines[1:])
+        # Сердце на странице - рисунок цвета акцента с подписью для тех, кто страницу слушает.
+        self.assertTrue(wishes[1].endswith('работу&nbsp;<svg class="heart" viewBox="0 0 24 24" role="img" aria-label="сердце">'
+                                           '<path d="M12 20.5 3.6 12.1A5.23 5.23 0 0 1 11 4.7l1 1 1-1a5.23 5.23 0 0 1 7.4 7.4z"/></svg>'))
+        self.assertLess(top.index("</h1>"), top.index('<div class="lead">'))
+        # Приветствие, записанное одной строкой, делится по фразам.
+        phrases = copy.deepcopy(EXAMPLE)
+        phrases["greeting"] = "Коллеги, с праздником вас! Пусть планы сбудутся! Спасибо за работу"
+        _, page, letter = render.build(phrases)
+        self.assertEqual([visible(x) for x in re.findall(r'<p class="wish">(.*?)</p>', page)], ["Пусть планы сбудутся!", "Спасибо за работу"])
+        self.assertEqual(letter["text"].split("\n")[2:6], ["Коллеги, с праздником вас!", "Пусть планы сбудутся!", "Спасибо за работу", ""])
         # Приветствие из одной фразы: строк под заголовком нет.
-        one = render.build(EXAMPLE)[1]
-        self.assertIn('<h1 class="hello">', one)
-        self.assertNotIn('<p class="wishes">', one)
-        # Без приветствия главный заголовок страницы - заголовок обзора, а суть - самая крупная фраза письма.
+        self.assertNotIn('<p class="wish">', render.build(EXAMPLE)[1])
+        # Без приветствия вступление - самая крупная фраза письма, без точки в конце.
         plain = copy.deepcopy(EXAMPLE)
         del plain["greeting"]
-        _, page, letter = render.build(plain)
-        self.assertNotIn("<h1", body(letter["html"]))
-        self.assertRegex(body(letter["html"]), r'>Суть</p><p style="[^"]*font-size:26px')
-        self.assertRegex(page, r"<h1>Пример заголовка страницы")
-        self.assertNotIn('class="about"', page[page.index('<div class="intro">'):])
+        letter = body(render.build(plain)[2]["html"])
+        self.assertNotIn("<h1", letter)
+        self.assertRegex(letter, r'<p style="[^"]*font-size:26px[^"]*">Пример сути')
+        self.assertNotIn("из выпуска.</p>", letter)
+
+    def test_heart_is_allowed_only_in_the_greeting(self):
+        warm = copy.deepcopy(EXAMPLE)
+        warm["greeting"] = "Коллеги, спасибо за год ♥"
+        render.build(warm)
+        # Остальные знаки-рисунки в приветствии и сердце в других полях запрещены, как и раньше.
+        warm["greeting"] = "Коллеги, спасибо за год ☀"
+        self.refused(warm, "greeting: эмодзи")
+        cold = copy.deepcopy(EXAMPLE)
+        cold["summary"] = "Пример сути с сердцем ♥"
+        self.refused(cold, "summary: эмодзи")
+        cold = copy.deepcopy(EXAMPLE)
+        cold["closing"]["text"] = "Спасибо за год ♥"
+        self.refused(cold, "closing.text: эмодзи")
 
     def test_long_word_in_the_greeting_is_refused(self):
-        # Первая фраза стоит шрифтом 36 px, остальные - 26 px: длинное слово на телефоне не поместится в строку.
+        # Первая строка стоит в письме шрифтом 36 px, остальные - 20 px: длинное слово на телефоне не поместится в строку.
         loud = copy.deepcopy(EXAMPLE)
         loud["greeting"] = "Коллеги, поздравительнейшее слово"
         self.refused(loud, 'greeting: слово "поздравительнейшее" длиннее 12 знаков')
         calm = copy.deepcopy(EXAMPLE)
-        calm["greeting"] = "Коллеги, привет! Высокопроизводительного года"
-        self.refused(calm, 'greeting: слово "Высокопроизводительного" длиннее 16 знаков')
+        calm["greeting"] = "Коллеги, привет\nВысокопроизводительного года"
+        self.refused(calm, 'greeting: слово "Высокопроизводительного" длиннее 22 знаков')
         fine = copy.deepcopy(EXAMPLE)
-        fine["greeting"] = "Коллеги, привет! Пусть сотрудничество растет"
-        render.build(fine)
-
-    def test_last_row_of_the_page_map_is_filled_to_the_edge(self):
-        def classes(issue: dict) -> list[str]:
-            return re.findall(r'<a class="(tile[^"]*)"', render.build(issue)[1])
-
-        # В образце две малые плитки стоят рядом с большой: свободного места в ряду нет.
-        self.assertEqual(classes(copy.deepcopy(EXAMPLE)), ["tile tile-hero", "tile", "tile tile-figure"])
-        more = [{"title": f"Пункт {n}", "text": f"Текст пункта ([источник](https://example.com/{n}))."} for n in range(3, 6)]
-        # Пять пунктов и цифра: пятая малая плитка одна в ряду под большой и занимает весь ряд.
-        five = copy.deepcopy(EXAMPLE)
-        five["items"] += more
-        del five["closing"]
-        self.assertEqual(classes(five)[-1], "tile tile-figure tile-w4")
-        # Со словом автора малых плиток шесть: в последнем ряду две, вторая занимает три колонки из четырех.
-        six = copy.deepcopy(EXAMPLE)
-        six["items"] += more
-        self.assertEqual(classes(six)[-2:], ["tile tile-figure", "tile tile-w3"])
-        # Три пункта без цифры: третья плитка одна в своем ряду рядом с большой и занимает обе колонки.
-        three = copy.deepcopy(EXAMPLE)
-        three["items"] = [{key: value for key, value in item.items() if key != "figure"} for item in three["items"]] + more[:1]
-        del three["closing"]
-        self.assertEqual(classes(three), ["tile tile-hero", "tile", "tile"])
-        four = copy.deepcopy(three)
-        four["items"] += more[1:2]
-        self.assertEqual(classes(four)[-1], "tile tile-w2")
-        # На телефоне карта в одну колонку, поэтому ширина плитки задана только для широкого экрана.
-        page = render.build(five)[1]
-        self.assertIn("@media (min-width:640px){.tile-w2{grid-column:span 2}.tile-w3{grid-column:span 3}.tile-w4{grid-column:span 4}}", page)
+        fine["greeting"] = "Коллеги, привет\nПусть сотрудничество растет"
+        page = render.build(fine)[1]
+        # Два последних слова строки под заголовком связаны, если в них вместе до 22 знаков: слово не остается одно.
+        self.assertIn('<p class="wish">Пусть сотрудничество&nbsp;растет</p>', page)
 
     def test_optional_parts_can_be_absent(self):
         bare = {key: copy.deepcopy(EXAMPLE[key]) for key in ("kind", "period", "edition", "subject", "summary")}
@@ -276,9 +300,8 @@ class SpecialIssueTest(unittest.TestCase):
         self.assertEqual(re.findall(r'href="([^"]+)"', letter["html"]), [URL])
         for anchor in ("closing", "invite", "limits", "figure"):
             self.assertNotIn(f'id="{anchor}"', page)
-        # Без коротких слов у пунктов карты сути в письме нет, в шапке страницы стоит сам период.
-        self.assertNotIn("border-top:2px solid", letter["html"])
-        self.assertIn("1 января - 29 декабря 2026", visible(page))
+        # Без своих слов о периоде в шапке страницы стоит сам период.
+        self.assertIn("1 января - 29 декабря 2026", visible(page[page.index('<header class="top">'):page.index("</header>")]))
 
     def test_letter_and_page_are_escaped(self):
         sharp = copy.deepcopy(EXAMPLE)
