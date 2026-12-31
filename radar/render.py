@@ -913,6 +913,7 @@ SPECIAL_CSS = (
     ".hello{margin:20px 0 0;font-size:clamp(20px,2.2vw,24px);line-height:1.35}.intro .hello+h1{margin-top:12px}"
     ".cta{display:inline-block;margin-top:6px;border:1px solid #E4A9CE;padding:12px 20px;font-size:16px;line-height:22px;font-weight:700;text-decoration:none}"
     "@media print{.cta{border-color:#999}}"
+    "@media (min-width:640px){.tile-w2{grid-column:span 2}.tile-w3{grid-column:span 3}.tile-w4{grid-column:span 4}}"
 )
 MAX_ITEMS = 6
 # Название выпуска стоит в шапке письма одной строкой рядом со временем чтения. На телефоне шириной 320 px
@@ -1043,22 +1044,27 @@ def page_special(issue: dict[str, Any]) -> str:
              + f'<h1>{_typo(issue["title"], tail=True, dash=H1_DASH_LIMIT)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
              + "".join(f"<p>{_rich(part)}</p>" for part in summary[1:]) + "</div>")
 
-    def tile(anchor: str, kind: str, inner: str) -> str:
-        return f'<a class="tile{kind}" href="#{anchor}">{inner}</a>'
-
     # Первый пункт - большая плитка с первой фразой, остальные - малые. Цифра и слово автора - свои плитки.
-    tiles = [tile("item-1", " tile-hero", tags(items[0]["badge"], "span") + f'<span class="t">{_typo(items[0]["title"])}</span>'
-                  f'<span class="d">{_typo(_first_sentence(_essence(items[0]["text"])))}</span><span class="n">01</span>')]
-    tiles += [tile(f"item-{n}", "", tags(item["badge"], "span") + f'<span class="t">{_typo(item["title"])}</span><span class="n">{n:02d}</span>')
+    tiles = [("item-1", " tile-hero", tags(items[0]["badge"], "span") + f'<span class="t">{_typo(items[0]["title"])}</span>'
+              f'<span class="d">{_typo(_first_sentence(_essence(items[0]["text"])))}</span><span class="n">01</span>')]
+    tiles += [(f"item-{n}", "", tags(item["badge"], "span") + f'<span class="t">{_typo(item["title"])}</span><span class="n">{n:02d}</span>')
               for n, item in enumerate(items[1:], 2)]
     figure_of = next((n for n, item in enumerate(items, 1) if item["figure"]), 0)
     if figure_of:
         f = items[figure_of - 1]["figure"]
-        tiles.append(tile("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
-                          f'<span class="d">{_typo(f["caption"], dash=0)}</span><span class="n">{H(L["figure"])}</span>'))
+        tiles.append(("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
+                      f'<span class="d">{_typo(f["caption"], dash=0)}</span><span class="n">{H(L["figure"])}</span>'))
     if len(tiles) % 2 == 0 and closing:  # малых плиток нечетное число: ряд дополняет плитка слова автора
-        tiles.append(tile("closing", "", f'<span class="t">{_typo(closing["title"] or L["closing"])}</span><span class="n">{H(L["closing"])}</span>'))
-    bento = '<nav class="bento" aria-label="Карта выпуска">' + "".join(tiles) + "</nav>"
+        tiles.append(("closing", "", f'<span class="t">{_typo(closing["title"] or L["closing"])}</span><span class="n">{H(L["closing"])}</span>'))
+    # Последний ряд карты занят до края: рядом с большой плиткой в ряду две малые, под ней - четыре.
+    # Плитка, после которой в ряду осталось место, забирает его себе.
+    small = len(tiles) - 1
+    spare = small % 2 if small <= 4 else -(small - 4) % 4
+    if spare:
+        anchor, kind, inner = tiles[-1]
+        tiles[-1] = (anchor, f"{kind} tile-w{spare + 1}", inner)
+    bento = ('<nav class="bento" aria-label="Карта выпуска">'
+             + "".join(f'<a class="tile{kind}" href="#{anchor}">{inner}</a>' for anchor, kind, inner in tiles) + "</nav>")
 
     def part(n: int, item: dict[str, Any]) -> str:
         kick = f"{n:02d} · {item['short']}" if item["short"] else f"{n:02d}"
