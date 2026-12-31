@@ -910,15 +910,36 @@ SPECIAL_LABELS = {
     "button": "Весь выпуск на сайте",
 }
 SPECIAL_CSS = (
-    ".hello{margin:20px 0 0;font-size:clamp(20px,2.2vw,24px);line-height:1.35}.intro .hello+h1{margin-top:12px}"
+    # Приветствие - главное на первом экране: его первая фраза стоит заголовком страницы, остальные - крупным
+    # текстом под ней. Заголовок обзора идет ниже вторым уровнем, суть обзора под ним - на ступень меньше обычной.
+    ".wishes{margin:20px 0 0;max-width:36ch;font-size:clamp(24px,3.3vw,40px);line-height:1.2}"
+    ".intro .hello+.label,.intro .wishes+.label{margin-top:64px}"
+    ".about{margin:10px 0 0;max-width:26ch;font-size:clamp(24px,2.8vw,34px);line-height:1.15;font-weight:400}"
+    ".about+.essence{margin-top:14px;font-size:clamp(19px,1.9vw,22px)}"
     ".cta{display:inline-block;margin-top:6px;border:1px solid #E4A9CE;padding:12px 20px;font-size:16px;line-height:22px;font-weight:700;text-decoration:none}"
     "@media print{.cta{border-color:#999}}"
     "@media (min-width:640px){.tile-w2{grid-column:span 2}.tile-w3{grid-column:span 3}.tile-w4{grid-column:span 4}}"
 )
 MAX_ITEMS = 6
+# Приветствие стоит в письме самым крупным шрифтом. На телефоне шириной 320 px строка письма - 272 px:
+# слово первой фразы (36 px) длиннее 12 знаков и слово остальных фраз (26 px) длиннее 16 знаков в нее не помещаются.
+HELLO_WORD_LIMIT = 12
+WISHES_WORD_LIMIT = 16
+# Конец первой фразы приветствия: восклицательный или вопросительный знак, либо точка после слова от трех букв.
+GREETING_END = re.compile(r"(?:[!?]|(?<=[^\s.]{3})\.)(?=\s+[А-ЯA-Z\"])")
 # Название выпуска стоит в шапке письма одной строкой рядом со временем чтения. На телефоне шириной 320 px
 # строка шапки - 272 px, время чтения занимает до 110 px: название длиннее 20 знаков выталкивает письмо за край.
 EDITION_LIMIT = 20
+
+
+def _greeting(text: str) -> list[str]:
+    """Приветствие выпуска по фразам: первая стоит заголовком, остальные - строками под ней. Слова не меняются."""
+    text = _display(text) if text else ""
+    parts, start = [], 0
+    for end in GREETING_END.finditer(text):
+        parts.append(text[start:end.end()].strip())
+        start = end.end()
+    return [part for part in parts + [text[start:].strip()] if part]
 
 
 def check_special(issue: Any) -> dict[str, Any]:
@@ -958,6 +979,12 @@ def check_special(issue: Any) -> dict[str, Any]:
         "closing": None,
         "invite": None,
     }
+    for n, part in enumerate(_greeting(clean["greeting"])):
+        limit, size = (HELLO_WORD_LIMIT, 36) if n == 0 else (WISHES_WORD_LIMIT, 26)
+        longest = max((word.strip('.,!?:"()') for word in part.split()), key=len, default="")
+        if len(longest) > limit:
+            problems.append(f'greeting: слово "{longest}" длиннее {limit} знаков, на телефоне шириной 320 px '
+                            f"оно не поместится в строку шрифтом {size} px")
     items = issue.get("items")
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         problems.append(f"items: от 1 до {MAX_ITEMS} пунктов")
@@ -1039,9 +1066,17 @@ def page_special(issue: dict[str, Any]) -> str:
 
     # Первый экран: приветствие, заголовок, суть, карта выпуска.
     summary = _lines(issue["summary"])
-    intro = ('<div class="intro">' + label(" · ".join((edition, period)))
-             + (f'<p class="hello">{_typo(issue["greeting"], tail=True)}</p>' if issue["greeting"] else "")
-             + f'<h1>{_typo(issue["title"], tail=True, dash=H1_DASH_LIMIT)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
+    hello, *wishes = _greeting(issue["greeting"]) or [""]
+    title = _typo(issue["title"], tail=True, dash=H1_DASH_LIMIT)
+    if hello:
+        # Приветствие - главное в выпуске: первая фраза стоит заголовком страницы, остальные - крупными строками
+        # под ней, каждая фраза с новой строки. Заголовок обзора идет ниже вторым уровнем.
+        head = (f'<h1 class="hello">{_typo(hello, tail=True, dash=H1_DASH_LIMIT)}</h1>'
+                + (f'<p class="wishes">{"<br>".join(_typo(wish, tail=True) for wish in wishes)}</p>' if wishes else "")
+                + f'{label(L["summary"])}<h2 class="about">{title}</h2>')
+    else:
+        head = f'<h1>{title}</h1>{label(L["summary"])}'
+    intro = ('<div class="intro">' + label(" · ".join((edition, period))) + head + f'<p class="essence">{_rich(summary[0])}</p>'
              + "".join(f"<p>{_rich(part)}</p>" for part in summary[1:]) + "</div>")
 
     # Первый пункт - большая плитка с первой фразой, остальные - малые. Цифра и слово автора - свои плитки.
@@ -1118,11 +1153,20 @@ def mail_special(issue: dict[str, Any]) -> dict[str, str]:
     def head(minutes: int) -> str:
         return _mail_head(issue["name"], [edition, _reading(minutes)])
 
-    # --- приветствие и суть: приветствие своей строкой, суть - самая крупная фраза письма ---
-    greeting = f'<p style="margin:0;{_font(20, 28, 700)}">{_soft(_display(issue["greeting"]), tail=True)}</p>' if issue["greeting"] else ""
+    # --- приветствие и суть. Приветствие - главное в письме: первая фраза стоит самым крупным шрифтом, остальные
+    # под ней, каждая с новой строки. Суть обзора без приветствия - самая крупная фраза письма, с приветствием она
+    # на ступень ниже него. ---
+    hello, *wishes = _greeting(issue["greeting"]) or [""]
+    greeting = ""
+    if hello:
+        greeting = f'<h1 style="margin:0;{_font(36, 42, 700, INK, "letter-spacing:-0.02em;")}">{_soft(hello, tail=True)}</h1>'
+        if wishes:
+            greeting += (f'<p style="margin:16px 0 0 0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">'
+                         + "<br>".join(_soft(wish, tail=True) for wish in wishes) + "</p>")
+    lead = _font(20, 28, 700) if greeting else _font(26, 33, 700, INK, "letter-spacing:-0.01em;")
     essence = _zone(
-        greeting + _label(L["summary"], top=28 if greeting else 0)
-        + f'<p style="margin:8px 0 0 0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_soft(_display(essence_text), tail=True)}</p>', top=48)
+        greeting + _label(L["summary"], top=44 if greeting else 0)
+        + f'<p style="margin:8px 0 0 0;{lead}">{_soft(_display(essence_text), tail=True)}</p>', top=48)
 
     # --- пункты: номер и метка, заголовок-вывод, первый абзац, у одного из пунктов цифра ---
     def row(item: dict[str, Any], first: bool) -> str:
@@ -1160,7 +1204,7 @@ def mail_special(issue: dict[str, Any]) -> dict[str, str]:
 
     # Текстовая версия повторяет письмо: подпись на своей строке, под ней текст.
     text = [" / ".join(("NOWATER.TECH", issue["name"], edition, period, _reading(minutes))), ""]
-    text += [_display(issue["greeting"]), ""] if issue["greeting"] else []
+    text += [hello, *wishes, ""] if hello else []
     text += [L["summary"], _display(essence_text), ""]
     text += [f"{n:02d} {short}" for n, short in tiles] + ([""] if tiles else [])
     text += [L["items"]] if L["items"] else []
