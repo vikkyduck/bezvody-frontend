@@ -96,6 +96,19 @@ class DigestSetupTest(unittest.TestCase):
         # Паузу почты повторная установка не снимает: это делает только --resume.
         self.assertNotIn("state/pause", text)
 
+    def test_server_part_waits_for_the_shared_deploy_lock(self):
+        """Настройку nginx меняют три скрипта, а обновление радара из main берет тот же замок: работают по очереди."""
+        self.run_setup()
+        text = (self.state / "upload" / "apply-digest.sh").read_text(encoding="utf-8")
+        lock = "exec 9>/var/lock/nowater-branding-maintenance.lock"
+        self.assertIn(lock, text)
+        self.assertIn("flock -w 60 9 ||", text)
+        for change in ("install -o root", "mv -Tf", "systemctl reload nginx", "systemctl daemon-reload"):
+            self.assertLess(text.index(lock), text.index(change), change)
+        # Тот же замок, что у установки радара, выкладки отчетов и обновления радара из main.
+        for name in ("setup-radar.sh", "publish-reports.sh", "radar_update.py"):
+            self.assertIn("/var/lock/nowater-branding-maintenance.lock", (ROOT / "deploy" / name).read_text(encoding="utf-8"), name)
+
     def test_only_from_main(self):
         done = self.run_setup(FAKE_BRANCH="digest-subscription")
         self.assertEqual(done.returncode, 1)

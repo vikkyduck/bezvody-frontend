@@ -60,6 +60,10 @@ set -Eeuo pipefail
 cd /
 stage=${1:?}
 [[ "$stage" =~ ^/var/tmp/nowater-digest\.[a-zA-Z0-9]+$ ]] || exit 2
+# Общий замок выкладок NOWATER. Настройку nginx меняют еще deploy/setup-radar.sh и deploy/publish-reports.sh,
+# а обновление шлюза радара из main (deploy/radar_update.py) берет этот замок раз в 5 минут на несколько секунд.
+exec 9>/var/lock/nowater-branding-maintenance.lock
+flock -w 60 9 || { echo 'Идет другая выкладка NOWATER, повторите через несколько минут' >&2; exit 1; }
 
 id radar >/dev/null 2>&1 || { echo 'На сервере нет пользователя radar. Сначала deploy/setup-radar.sh' >&2; exit 1; }
 id bezvody >/dev/null 2>&1 || { echo 'На сервере нет пользователя bezvody: сайт не установлен' >&2; exit 1; }
