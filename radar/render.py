@@ -944,7 +944,7 @@ SPECIAL_CSS = (
     ".tile{display:flex;flex-direction:column;justify-content:space-between;gap:36px;min-width:0;min-height:156px;padding:22px 24px 26px;"
     "background:#1A1C21;color:#EEF2F8;text-decoration:none}.tile:hover{background:#21242B}"
     ".tile .k{font-size:13px;line-height:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#E4A9CE}"
-    ".tile .t{font-size:clamp(19px,1.8vw,22px);line-height:1.25;overflow-wrap:anywhere}"
+    ".tile .t{font-size:clamp(19px,1.8vw,22px);line-height:1.25;overflow-wrap:anywhere;text-wrap:balance}"
     "@media (min-width:860px){.groups{grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:12px}"
     ".group .tile:first-of-type:last-of-type .t{font-size:clamp(24px,2.5vw,30px);line-height:1.15}}"
     # Текст выпуска: колонка по центру. У пункта крупный номер, линия и метка, заголовок-вывод, первый абзац
@@ -958,7 +958,7 @@ SPECIAL_CSS = (
     ".stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px;margin:32px 0 30px}"
     ".stat{min-width:0;padding:22px 24px 24px;background:#1A1C21}.stat p{margin:0}"
     ".stat .value{font-size:clamp(30px,4vw,38px);line-height:1.1;color:#E4A9CE}"
-    ".stat .caption{margin-top:10px;font-size:16px;line-height:1.45}.stat .note{margin-top:10px;font-size:13px;line-height:1.4}"
+    ".stat .caption{margin-top:10px;font-size:16px;line-height:1.45;text-wrap:balance}.stat .note{margin-top:10px;font-size:13px;line-height:1.4}"
     ".say{padding:clamp(24px,4vw,40px);background:#1A1C21}"
     ".cta{display:inline-block;margin-top:6px;border:1px solid #E4A9CE;padding:12px 20px;font-size:16px;line-height:22px;font-weight:700;text-decoration:none}"
     # Справочная часть - ограничения и источники: шрифт на ступень меньше, на широком экране две колонки во всю ширину.
@@ -970,7 +970,8 @@ SPECIAL_CSS = (
     "footer{border-top:1px solid " + RULE + ";padding:24px 0 56px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
     "button{margin-top:20px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
     "@media (max-width:639px){body{font-size:17px}.top-in,.wrap{padding-left:16px;padding-right:16px}.top-in{font-size:13px}"
-    ".lead,.map h2{text-align:left}.tile{min-height:0;gap:18px}}"
+    ".lead,.map h2{text-align:left}}"
+    "@media (max-width:859px){.tile{min-height:0;gap:18px}}"
     "@media print{.progress,.map,button{display:none}.top{position:static}body{background:#fff;color:#000}"
     "a,.label,.kick .k,.stat .value{color:#333}.hello{background:none;border:1px solid #999;color:#000}.stat,.say{background:#f5f5f5}.cta{border-color:#999}"
     "a[href^=\"http\"]:after{content:\" (\" attr(href) \")\";font-size:9px;word-break:break-all}}"
