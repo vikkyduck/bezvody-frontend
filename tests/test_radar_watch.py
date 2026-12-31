@@ -121,6 +121,21 @@ class WatchTest(unittest.TestCase):
         self.merge("radar-issue/" + PERIOD)
         self.assertEqual(self.tick()[-1], "send")
 
+    def test_two_week_issue_across_the_new_year_is_taken_from_its_last_day(self):
+        # Выпуск за две недели: сборка идет в последний день периода, отправка - наутро. Начало периода в прошлом году не мешает.
+        period = "28.12-10.01.27"
+        self.assertFalse(self.watch.fresh(period, dt.date(2027, 1, 9)))
+        self.assertTrue(self.watch.fresh(period, dt.date(2027, 1, 10)))
+        self.assertTrue(self.watch.fresh(period, dt.date(2027, 1, 11)))
+        self.assertFalse(self.watch.fresh(period, dt.date(2027, 1, 21)))
+        self.put("radar-issue/" + period, "Выпуск за две недели", period=period)
+        self.watch.fetch(); self.watch.step(dt.date(2027, 1, 10))
+        log = self.tmp / "state" / "calls.log"
+        self.assertEqual([line.split()[0] for line in log.read_text().splitlines()], ["publish", "test"])
+        self.merge("radar-issue/" + period)
+        self.watch.fetch(); self.watch.step(dt.date(2027, 1, 11))
+        self.assertEqual([line.split()[0] for line in log.read_text().splitlines()], ["publish", "test", "send"])
+
     def test_old_issue_folder_starts_nothing(self):
         self.put("radar-issue/01.09-07.09.26", "Старый выпуск", period="01.09-07.09.26")
         self.merge("radar-issue/01.09-07.09.26")

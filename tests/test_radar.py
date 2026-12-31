@@ -454,6 +454,38 @@ class RenderTest(unittest.TestCase):
         with self.assertRaises(render.IssueError):
             render.check(issue)
 
+    def test_issue_can_cover_two_weeks(self):
+        # Выпуск за две недели выходит вместо двух еженедельных, например после каникул. Период может перейти через год.
+        issue = copy.deepcopy(EXAMPLE)
+        issue["period"] = {"start": "2026-12-28", "end": "2027-01-10"}
+        clean = render.check(issue)
+        self.assertEqual((clean["slug"], clean["period_text"]), ("28.12-10.01.27", "28 декабря 2026 - 10 января 2027"))
+        letter, page = render.mail(clean), render.page(clean)
+        # Подписи говорят о двух неделях: в письме - над короткими сигналами и цифрой, на странице - над главным сигналом и цифрой.
+        shown = visible(page)
+        self.assertIn("Главный сигнал двух недель", shown)
+        self.assertIn("Цифра двух недель", shown)
+        for where in (visible(letter["html"]), letter["text"]):
+            self.assertIn("Еще 2 сигнала двух недель", where)
+            self.assertIn("Цифра двух недель", where)
+        for where in (visible(letter["html"]), letter["text"], shown):
+            for weekly in ("Главный сигнал недели", "Еще 2 сигнала недели", "Цифра недели"):
+                self.assertNotIn(weekly, where)
+        self.assertIn("28 декабря - 10 января", visible(letter["html"]))
+        self.assertIn("28 декабря - 10 января 2027", visible(page))
+        # Шлюз принимает письмо такого периода, ссылка ведет на страницу выпуска.
+        self.assertEqual(letter["url"], "https://nowater.tech/AI-radar/Avito/Goods/28.12-10.01.27")
+        gateway.letter(json.dumps(letter, ensure_ascii=False).encode("utf-8"), "28.12-10.01.27")
+        # Свои подписи выпуска по-прежнему важнее подписей сборщика.
+        issue["labels"] = {"main": "Главный сигнал каникул"}
+        self.assertIn("Главный сигнал каникул", visible(render.page(render.check(issue))))
+        # Еженедельный выпуск подписан как раньше, другой длины периода у выпуска нет.
+        self.assertIn("Главный сигнал недели", visible(render.page(render.check(EXAMPLE))))
+        for end in ("2027-01-09", "2027-01-11", "2027-01-17"):
+            issue["period"]["end"] = end
+            with self.assertRaisesRegex(render.IssueError, "за неделю .* или за две недели"):
+                render.check(issue)
+
 
 class FakeMail:
     """Подставная почта. refuse - адреса, которые "почтовый сервер" не принимает, с его ответом."""
