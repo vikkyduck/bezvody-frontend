@@ -904,73 +904,102 @@ def mail(issue: dict[str, Any]) -> dict[str, str]:
 #   вместо сигналов - приветствие (greeting), вступление (summary) и пункты (items) с источниками в тексте;
 #   в конце слово автора (closing) и приглашение со ссылкой (invite). Поэтому ссылок в письме две:
 #     кнопка на страницу выпуска и ссылка приглашения. Идей фич, вопросов клиенту и сводной таблицы нет;
-#   верстка спокойная: письмо и страница - одна колонка, весь текст стоит на одной левой линии. Карты плиток,
-#     бокового оглавления, меток в рамках и сведений у правого края нет. Цвета и размеры шрифта письма те же,
+#   верстка своя. Акцент один - розовая открытка с приветствием, остальное держат темные плитки и крупные
+#     цифры. Страница симметрична: открытка, карта пунктов плитками и справочная часть занимают всю ширину
+#     сайта, текст стоит между ними по центру колонкой до 720 px, сбоку от текста ничего нет. Письмо:
+#     открытка во всю ширину, вступление, пункты плитками, кнопка. Цвета и размеры шрифта письма те же,
 #     что у еженедельного. В письмо идет первый абзац вступления и каждого пункта, слово автора и приглашение
 #     идут целиком. Страница несет выпуск слово в слово.
 # Формат - radar/example-special.json.
 SPECIAL_LABELS = {
     "items": "Главное",
-    "figure": "Цифра",
     "closing": "Слово автора",
     "invite": "Приглашение",
     "limits": "Ограничения",
     "button": "Весь выпуск на сайте",
 }
 SPECIAL_CSS = (
-    # Одна колонка на всю страницу: шапка, приветствие, вступление, список пунктов, текст и подвал
-    # начинаются с одной левой линии. Строка текста - до 680 px, это 65-75 знаков.
-    "body{font-size:18px}.top-in,.wrap{max-width:728px}.top-in{justify-content:flex-start;gap:4px 16px}"
-    # Приветствие - главное на первом экране: первая строка - заголовок страницы, остальные - крупные строки под ней.
-    ".hero{padding:96px 0 0}"
-    "h1{margin:0;font-size:clamp(34px,7.2vw,52px);line-height:1.1;font-weight:400;letter-spacing:-.02em;text-wrap:balance}"
-    ".wish{margin:12px 0 0;font-size:clamp(21px,3.8vw,28px);line-height:1.3;text-wrap:balance}h1+.wish{margin-top:28px}"
-    ".heart{display:inline-block;width:.78em;height:.78em;vertical-align:-.05em;fill:#E4A9CE}"
-    # Вступление: первый абзац крупнее остальных. Заголовок обзора стоит над ним, если он дан вместе с приветствием.
-    ".lead{padding:72px 0 0}.lead p{margin:14px 0 0}.lead p:first-of-type{margin:0;font-size:clamp(19px,2.9vw,21px);line-height:1.6}"
-    ".lead h2{margin:0 0 20px}"
-    "h2{margin:10px 0 0;font-size:clamp(25px,4.4vw,32px);line-height:1.15;font-weight:400;letter-spacing:-.01em;text-wrap:balance}"
-    # Список пунктов: номер и заголовок-вывод, строки разделяет тонкая линия. Это и есть оглавление страницы.
-    ".list{padding:72px 0 0}.list h2{margin:0}.list ol{list-style:none;margin:24px 0 0;padding:0;border-top:1px solid " + RULE + "}"
-    ".list li{margin:0;border-bottom:1px solid " + RULE + "}"
-    ".list a{display:flex;gap:20px;align-items:baseline;padding:17px 0;color:#EEF2F8;text-decoration:none;font-size:clamp(18px,2.7vw,20px);line-height:1.35}"
-    ".list .k{flex:0 0 26px;font-size:13px;font-weight:700;letter-spacing:.06em;color:#E4A9CE}.list a:hover .t{color:#E4A9CE}"
-    # Текст выпуска: пункты и разделы идут друг под другом в той же колонке.
-    ".read{padding:96px 0 0}"
-    ".part{scroll-margin-top:84px;padding:0 0 64px;margin:0 0 64px;border-bottom:1px solid " + RULE + "}"
-    ".read>.part:last-child{border-bottom:0;margin-bottom:0}"
-    ".part h2+p{margin-top:20px}.part .label+p{margin-top:10px}"
-    ".figure{scroll-margin-top:84px;margin-top:32px;background:#E4A9CE;color:#131417;padding:24px}.figure .label{color:#131417}"
-    ".figure .value{margin:8px 0 0;font-size:56px;line-height:1.02}.figure .caption{margin:8px 0 0;font-weight:700}.figure p{margin:8px 0 0}"
+    "body{font-size:18px}"
+    "h1{margin:0;font-size:clamp(32px,7.4vw,96px);line-height:1.03;font-weight:400;overflow-wrap:break-word;text-wrap:balance}"
+    "h2{margin:0;font-size:clamp(26px,3.6vw,40px);line-height:1.1;font-weight:400;text-wrap:balance}"
+    # Открытка: приветствие - главное в выпуске и единственное розовое поле страницы. Первая строка - заголовок
+    # страницы, остальные - строки под ней. Без приветствия на этом месте стоит заголовок обзора на темном фоне.
+    ".hello{margin:clamp(16px,3vw,40px) 0 0;padding:clamp(52px,8vw,108px) clamp(20px,5vw,72px);background:#E4A9CE;color:#131417;text-align:center}"
+    ".hello.plain{padding-bottom:0;background:none;color:inherit}.plain h1{font-size:clamp(32px,5vw,64px);line-height:1.06}"
+    ".wish{margin:8px 0 0;font-size:clamp(19px,2.4vw,30px);line-height:1.3;text-wrap:balance}h1+.wish{margin-top:clamp(20px,2.8vw,36px)}"
+    ".heart{display:inline-block;width:.8em;height:.8em;vertical-align:-.06em;fill:currentColor;transform-box:fill-box;transform-origin:center}"
+    # Единственное движение страницы: сердце бьется три раза после загрузки. Только если человек не просил меньше движения.
+    "@media (prefers-reduced-motion:no-preference){.heart{animation:beat 1.6s ease-in-out .8s 3}}"
+    "@keyframes beat{0%,40%,100%{transform:scale(1)}14%{transform:scale(1.24)}27%{transform:scale(.95)}}"
+    # Вступление: одна крупная фраза по центру под открыткой. Заголовок обзора стоит над ней, если он дан вместе с приветствием.
+    ".lead{max-width:820px;margin:0 auto;padding:clamp(48px,7vw,96px) 0 0;text-align:center}"
+    ".lead p{margin:14px 0 0}.lead p:first-of-type{margin:0;font-size:clamp(19px,2.1vw,25px);line-height:1.5;text-wrap:balance}"
+    ".lead h2{margin:0 0 24px}"
+    # Карта пунктов: плитка на пункт, она же оглавление. Соседние пункты с одной меткой стоят колонкой под этой
+    # меткой, у единственной плитки колонки заголовок крупнее. Колонки объявлены только на широком экране.
+    ".map{padding:clamp(56px,8vw,112px) 0 0}.map h2{text-align:center;font-size:clamp(28px,4.6vw,56px);line-height:1.05}.map .num{color:#E4A9CE}"
+    ".groups,.flat{display:grid;grid-template-columns:1fr;gap:32px 12px;margin:clamp(28px,4vw,56px) 0 0}"
+    ".flat{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}"
+    ".group{display:grid;grid-template-rows:auto;grid-auto-rows:1fr;gap:12px;min-width:0}"
+    ".tile{display:flex;flex-direction:column;justify-content:space-between;gap:36px;min-width:0;min-height:156px;padding:22px 24px 26px;"
+    "background:#1A1C21;color:#EEF2F8;text-decoration:none}.tile:hover{background:#21242B}"
+    ".tile .k{font-size:13px;line-height:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#E4A9CE}"
+    ".tile .t{font-size:clamp(19px,1.8vw,22px);line-height:1.25;overflow-wrap:anywhere}"
+    "@media (min-width:860px){.groups{grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:12px}"
+    ".group .tile:first-of-type:last-of-type .t{font-size:clamp(24px,2.5vw,30px);line-height:1.15}}"
+    # Текст выпуска: колонка по центру. У пункта крупный номер, линия и метка, заголовок-вывод, первый абзац
+    # крупнее остальных, под ним цифры пункта плитками.
+    ".read{max-width:720px;margin:0 auto;padding:clamp(72px,10vw,136px) 0 0}"
+    ".part{scroll-margin-top:84px;margin:0 0 clamp(64px,9vw,112px)}"
+    ".kick{display:flex;align-items:center;gap:18px;margin:0}.kick .line{flex:1;height:1px;background:" + RULE + "}"
+    ".kick .k{font-size:clamp(40px,5.4vw,60px);line-height:1;color:#E4A9CE}"
+    ".part h2{margin-top:24px}.part h2+p{margin-top:24px;font-size:clamp(18px,2vw,20px);line-height:1.6}"
+    ".part>.label+h2{margin-top:10px}.part>.label+p{margin-top:10px}"
+    ".stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px;margin:32px 0 30px}"
+    ".stat{min-width:0;padding:22px 24px 24px;background:#1A1C21}.stat p{margin:0}"
+    ".stat .value{font-size:clamp(30px,4vw,38px);line-height:1.1;color:#E4A9CE}"
+    ".stat .caption{margin-top:10px;font-size:16px;line-height:1.45}.stat .note{margin-top:10px;font-size:13px;line-height:1.4}"
+    ".say{padding:clamp(24px,4vw,40px);background:#1A1C21}"
     ".cta{display:inline-block;margin-top:6px;border:1px solid #E4A9CE;padding:12px 20px;font-size:16px;line-height:22px;font-weight:700;text-decoration:none}"
-    # Ограничения и источники - справочная часть: шрифт на ступень меньше.
-    ".note p:not(.label),.src li{font-size:16px;line-height:26px}.src{margin:14px 0 0;padding-left:22px}.src li{margin-top:8px}.src li::marker{color:#E4A9CE}"
+    # Справочная часть - ограничения и источники: шрифт на ступень меньше, на широком экране две колонки во всю ширину.
+    ".refs{display:grid;grid-template-columns:1fr;gap:48px;max-width:720px;margin:0 auto;padding:40px 0 72px;border-top:1px solid " + RULE + "}"
+    ".note{scroll-margin-top:84px;min-width:0}.note p:not(.label),.src li{font-size:15px;line-height:24px}.note p:not(.label){margin-top:10px}"
+    ".src{margin:10px 0 0;padding-left:22px}.src li{margin-top:6px;overflow-wrap:anywhere}.src li::marker{color:#E4A9CE}"
+    "@media (min-width:960px){.refs{max-width:none;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:72px}"
+    ".refs>.note:only-child{grid-column:1/-1;width:100%;max-width:720px;margin:0 auto}}"
     "footer{border-top:1px solid " + RULE + ";padding:24px 0 56px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
     "button{margin-top:20px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
-    "@media (max-width:639px){body{font-size:17px}.top-in,.wrap{padding-left:20px;padding-right:20px}.top-in{font-size:13px}"
-    ".hero{padding-top:56px}h1+.wish{margin-top:22px}.lead,.list{padding-top:48px}.read{padding-top:64px}.part{padding-bottom:48px;margin-bottom:48px}"
-    ".list a{gap:14px}.figure{padding:20px}.figure .value{font-size:44px}}"
-    "@media print{.progress,.list,button{display:none}.top{position:static}body{background:#fff;color:#000}"
-    "a,.label{color:#333}.heart{fill:#333}.figure{background:#eee}.cta{border-color:#999}"
+    "@media (max-width:639px){body{font-size:17px}.top-in,.wrap{padding-left:16px;padding-right:16px}.top-in{font-size:13px}"
+    ".lead,.map h2{text-align:left}.tile{min-height:0;gap:18px}}"
+    "@media print{.progress,.map,button{display:none}.top{position:static}body{background:#fff;color:#000}"
+    "a,.label,.kick .k,.stat .value{color:#333}.hello{background:none;border:1px solid #999;color:#000}.stat,.say{background:#f5f5f5}.cta{border-color:#999}"
     "a[href^=\"http\"]:after{content:\" (\" attr(href) \")\";font-size:9px;word-break:break-all}}"
 )
 MAX_ITEMS = 6
 # Приветствие стоит в письме крупнее всего. На телефоне шириной 320 px строка письма - 272 px: слово первой
 # строки (36 px) длиннее 12 знаков и слово остальных строк (20 px) длиннее 22 знаков в нее не помещаются.
-# По той же причине два последних слова строки под заголовком связаны, только если в них вместе до 22 знаков.
 HELLO_WORD_LIMIT = 12
 WISH_WORD_LIMIT = 22
+# Строки открытки стоят по центру. Два последних слова такой строки связаны, только если в них вместе до 12 знаков:
+# длинная связка на телефоне оставляет слово перед ней одно на строке.
+WISH_PAIR_LIMIT = 12
+WISH_WIDTH = 380  # ширина строк под заголовком открытки в письме: фраза делится на строки близкой длины
 # Конец первой фразы приветствия: восклицательный или вопросительный знак, либо точка после слова от трех букв.
 GREETING_END = re.compile(r"(?:[!?]|(?<=[^\s.]{3})\.)(?=\s+[А-ЯA-Z\"])")
 # Сердце - единственный знак-рисунок, который можно поставить в выпуск, и только в приветствие: эмодзи в остальном
-# тексте запрещены. В письме это знак текста цвета акцента, на странице - рисунок того же цвета.
+# тексте запрещены. Оно стоит на розовой открытке цветом ее текста: в письме это знак текста, на странице - рисунок.
+# После знака в письме идет указание показывать его буквой, а не цветной картинкой (U+FE0E).
 HEART = "♥"
-HEART_MAIL = f'<span style="color:{ACCENT};">&#9829;</span>'
+HEART_MAIL = f'<span style="color:{BG};">&#9829;&#65038;</span>'
 HEART_PAGE = ('<svg class="heart" viewBox="0 0 24 24" role="img" aria-label="сердце">'
               '<path d="M12 20.5 3.6 12.1A5.23 5.23 0 0 1 11 4.7l1 1 1-1a5.23 5.23 0 0 1 7.4 7.4z"/></svg>')
 # Название выпуска стоит в шапке письма одной строкой после названия рассылки. На телефоне шириной 320 px
 # строка шапки - 272 px: название длиннее 20 знаков в нее не помещается.
 EDITION_LIMIT = 20
+# Цифры пункта стоят на странице плитками по две в ряд: больше двух и число длиннее 16 знаков в плитку не помещаются.
+MAX_FIGURES = 2
+FIGURE_VALUE_LIMIT = 16
+NUMBER = re.compile(r"(?<![&#\w])\d+(?![\w;])")
 
 
 def _greeting(text: str) -> list[str]:
@@ -1045,20 +1074,27 @@ def check_special(issue: Any) -> dict[str, Any]:
         text = _text(item.get("text"), f"{place}.text", problems)
         if text and not LINK.search(text):
             problems.append(f"{place}.text: нужен источник ссылкой [текст](https://адрес) в тексте")
-        figure = item.get("figure")
-        if figure is not None:
+        # Цифры пункта: одна записью или до двух списком. Они стоят только на странице, под первым абзацем пункта.
+        given = item.get("figure")
+        given = [] if given is None else given if isinstance(given, list) else [given]
+        if len(given) > MAX_FIGURES:
+            problems.append(f"{place}.figure: у пункта не больше {MAX_FIGURES} цифр")
+        figures = []
+        for k, figure in enumerate(given[:MAX_FIGURES], 1):
             figure = figure if isinstance(figure, dict) else {}
-            figure = {"value": _text(figure.get("value"), f"{place}.figure.value", problems, heading=True),
-                      "caption": _text(figure.get("caption"), f"{place}.figure.caption", problems, heading=True),
-                      "note": _text(figure.get("note"), f"{place}.figure.note", problems, required=False)}
+            where = f"{place}.figure" + (f"[{k}]" if len(given) > 1 else "")
+            value = _text(figure.get("value"), f"{where}.value", problems, heading=True)
+            if len(value) > FIGURE_VALUE_LIMIT:
+                problems.append(f"{where}.value: число длиннее {FIGURE_VALUE_LIMIT} знаков не помещается в плитку")
+            figures.append({"value": value,
+                            "caption": _text(figure.get("caption"), f"{where}.caption", problems, heading=True),
+                            "note": _text(figure.get("note"), f"{where}.note", problems, required=False)})
         clean["items"].append({
             "title": _text(item.get("title"), f"{place}.title", problems),
             "text": text,
             "badge": _text(item.get("badge"), f"{place}.badge", problems, required=False),
-            "figure": figure,
+            "figures": figures,
         })
-    if sum(1 for item in clean["items"] if item["figure"]) > 1:
-        problems.append("items: цифра стоит только у одного пункта")
     closing = issue.get("closing")
     if closing is not None:
         closing = closing if isinstance(closing, dict) else {}
@@ -1086,7 +1122,9 @@ def _special_links(issue: dict[str, Any]) -> list[tuple[str, str]]:
     """Источники внеочередного выпуска без повторов, в порядке появления на странице."""
     found = LINK.findall(issue["summary"])
     for item in issue["items"]:
-        found += LINK.findall(item["text"]) + LINK.findall((item["figure"] or {}).get("note", ""))
+        found += LINK.findall(item["text"])
+        for figure in item["figures"]:
+            found += LINK.findall(figure["note"])
     for part in (issue["closing"], issue["invite"]):
         found += LINK.findall(part["text"]) if part else []
     found += LINK.findall(issue["limits"])
@@ -1103,6 +1141,22 @@ def _kick(n: int, badge: str, between: str) -> str:
     return f"{n:02d}" + (f"{between}{badge}" if badge else "")
 
 
+def _hello(markup: str) -> str:
+    """Первая строка приветствия на открытке: обращение до запятой стоит своей строкой. Слова не меняются."""
+    return re.sub(r",(?:\s|&nbsp;)+", ",<br>", markup, count=1)
+
+
+def _groups(items: list[dict[str, Any]]) -> list[tuple[str, list[tuple[int, dict[str, Any]]]]]:
+    """Соседние пункты с одной меткой: так карта пунктов показывает, о ком каждая часть выпуска."""
+    groups: list[tuple[str, list[tuple[int, dict[str, Any]]]]] = []
+    for n, item in enumerate(items, 1):
+        if groups and groups[-1][0] == item["badge"]:
+            groups[-1][1].append((n, item))
+        else:
+            groups.append((item["badge"], [(n, item)]))
+    return groups
+
+
 def page_special(issue: dict[str, Any]) -> str:
     L, items, closing, invite = issue["labels"], issue["items"], issue["closing"], issue["invite"]
     edition = issue["edition"][len(issue["name"]) + 2:]
@@ -1110,51 +1164,66 @@ def page_special(issue: dict[str, Any]) -> str:
     def label(text: str) -> str:
         return f'<p class="label">{H(text)}</p>'
 
-    # Первый экран: приветствие и вступление. Приветствие - главное в выпуске: первая строка стоит заголовком
-    # страницы, остальные - крупными строками под ней, каждая своим абзацем. Без приветствия заголовок страницы -
-    # заголовок обзора или тема письма.
+    # Открытка и вступление. Приветствие - главное в выпуске: первая строка стоит заголовком страницы, остальные -
+    # строками под ней, каждая своим абзацем. Без приветствия заголовок страницы - заголовок обзора или тема письма.
     hello, *wishes = issue["greeting"] or [""]
     about = ""
     if hello:
-        hero = (f"<h1>{_typo(hello, tail=True, dash=H1_DASH_LIMIT)}</h1>"
-                + "".join(f'<p class="wish">{_typo(wish, tail=True, pair=WISH_WORD_LIMIT)}</p>' for wish in wishes)).replace(HEART, HEART_PAGE)
+        hero = ('<div class="hello">' + f"<h1>{_hello(_typo(hello, tail=True, dash=H1_DASH_LIMIT))}</h1>"
+                + "".join(f'<p class="wish">{_typo(wish, tail=True, pair=WISH_PAIR_LIMIT)}</p>' for wish in wishes) + "</div>").replace(HEART, HEART_PAGE)
         about = f'<h2>{_typo(issue["title"], tail=True)}</h2>' if issue["title"] else ""
     else:
-        hero = f'<h1>{_typo(issue["title"] or issue["subject"], tail=True, dash=H1_DASH_LIMIT)}</h1>'
-    intro = f'<div class="hero">{hero}</div>\n<div class="lead">{about}{_p(issue["summary"])}</div>'
+        hero = f'<div class="hello plain"><h1>{_typo(issue["title"] or issue["subject"], tail=True, dash=H1_DASH_LIMIT)}</h1></div>'
+    intro = f'{hero}\n<div class="lead">{about}{_p(issue["summary"])}</div>'
 
-    # Список пунктов под своей подписью: номер и заголовок-вывод. Он же оглавление, отдельного оглавления нет.
-    nav = (f'<nav class="list" aria-label="Содержание"><h2>{_typo(L["items"], tail=True)}</h2><ol>'
-           + "".join(f'<li><a href="#item-{n}"><span class="k">{n:02d}</span><span class="t">{_typo(item["title"])}</span></a></li>'
-                     for n, item in enumerate(items, 1)) + "</ol></nav>")
+    # Карта пунктов под своей подписью, она же оглавление. Две-три группы соседних пунктов с одной меткой стоят
+    # колонками под этой меткой. Иначе плитки идут подряд, и метка стоит в самой плитке.
+    def tile(n: int, item: dict[str, Any], badge: str = "") -> str:
+        return (f'<a class="tile" href="#item-{n}"><span class="k">{H(_kick(n, badge, " · "))}</span>'
+                f'<span class="t">{_typo(item["title"])}</span></a>')
+
+    groups = _groups(items)
+    if 2 <= len(groups) <= 3 and all(badge for badge, _ in groups):
+        tiles = (f'<div class="groups" style="--n:{len(groups)}">'
+                 + "".join(f'<div class="group">{label(badge)}' + "".join(tile(n, item) for n, item in members) + "</div>"
+                           for badge, members in groups) + "</div>")
+    else:
+        tiles = '<div class="flat">' + "".join(tile(n, item, item["badge"]) for n, item in enumerate(items, 1)) + "</div>"
+    heading = NUMBER.sub(r'<span class="num">\g<0></span>', _typo(L["items"], tail=True))
+    nav = f'<nav class="map" aria-label="Содержание"><h2>{heading}</h2>{tiles}</nav>'
 
     def part(n: int, item: dict[str, Any]) -> str:
-        figure = ""
-        if item["figure"]:
-            f = item["figure"]
-            figure = (f'<div class="figure" id="figure">{label(L["figure"])}<p class="value">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
-                      f'<p class="caption">{_typo(f["caption"])}</p>' + (_p(f["note"]) if f["note"] else "") + "</div>")
-        return (f'<section class="part" id="item-{n}">{label(_kick(n, item["badge"], " · "))}<h2>{_typo(item["title"], tail=True)}</h2>'
-                f'{_p(item["text"])}{figure}</section>')
+        first, *rest = _lines(item["text"])
+        stats = ""
+        if item["figures"]:
+            stats = '<div class="stats">' + "".join(
+                f'<div class="stat"><p class="value">{DIGIT_GROUPS.sub(NBSP, _typo(f["value"]))}</p><p class="caption">{_typo(f["caption"])}</p>'
+                + (f'<p class="note">{_rich(f["note"])}</p>' if f["note"] else "") + "</div>" for f in item["figures"]) + "</div>"
+        kick = (f'<p class="kick"><span class="k">{n:02d}</span><span class="line"></span>'
+                + (f'<span class="label">{H(item["badge"])}</span>' if item["badge"] else "") + "</p>")
+        return (f'<section class="part" id="item-{n}">{kick}<h2>{_typo(item["title"], tail=True)}</h2>'
+                f'{_p(first)}{stats}{"".join(_p(x) for x in rest)}</section>')
 
     links = _special_links(issue)
     read = "".join(part(n, item) for n, item in enumerate(items, 1))
     if closing:
-        read += (f'<section class="part" id="closing">{label(L["closing"])}'
+        read += (f'<section class="part say" id="closing">{label(L["closing"])}'
                  + (f'<h2>{_typo(closing["title"], tail=True)}</h2>' if closing["title"] else "") + _p(closing["text"]) + "</section>")
     if invite:
         read += (f'<section class="part" id="invite">{label(L["invite"])}{_p(invite["text"])}'
                  f'<p><a class="cta" href="{H(invite["url"], quote=True)}" target="_blank" rel="noopener noreferrer">{_typo(invite["button"])} &rarr;</a></p></section>')
+    refs = ""
     if issue["limits"]:
-        read += f'<section class="part note" id="limits">{label(L["limits"])}{_p(issue["limits"])}</section>'
+        refs += f'<div class="note" id="limits">{label(L["limits"])}{_p(issue["limits"])}</div>'
     if links:
-        read += (f'<section class="part note" id="sources">{label("Источники")}<ol class="src">'
+        refs += (f'<div class="note" id="sources">{label("Источники")}<ol class="src">'
                  + "".join(f'<li><a href="{H(url, quote=True)}" target="_blank" rel="noopener noreferrer">{_typo(title)}</a></li>' for title, url in links)
-                 + "</ol></section>")
+                 + "</ol></div>")
+    refs = f'\n<section class="refs">{refs}</section>' if refs else ""
 
-    # В шапке страницы - название рассылки, название выпуска и период, все у левого края рядом со знаком.
+    # В шапке страницы - знак слева, название рассылки, название выпуска и период справа.
     meta = " ".join(f"<span>{H(x)}</span>" for x in (issue["name"], edition, _special_period(issue, year=True)) if x)
-    return _page_shell(issue, meta, f'{intro}\n{nav}\n<article class="read">{read}</article>', BASE_CSS + SPECIAL_CSS)
+    return _page_shell(issue, meta, f'{intro}\n{nav}\n<article class="read">{read}</article>{refs}', BASE_CSS + SPECIAL_CSS)
 
 
 def mail_special(issue: dict[str, Any]) -> dict[str, str]:
@@ -1163,35 +1232,42 @@ def mail_special(issue: dict[str, Any]) -> dict[str, str]:
     lead = _essence(issue["summary"])
     preheader = issue["preheader"] or lead
     # В письмо идет первый абзац каждого пункта без ссылок на источники. Слова выпуска не меняются.
-    items = [{"kick": _kick(n, item["badge"], " "), "title": item["title"], "text": _essence(item["text"]),
-              "figure": {**item["figure"], "note": _essence(item["figure"]["note"]) if item["figure"]["note"] else ""} if item["figure"] else None}
+    items = [{"kick": _kick(n, item["badge"], " "), "title": item["title"], "text": _essence(item["text"])}
              for n, item in enumerate(issue["items"], 1)]
 
-    # --- шапка: знак и название выпуска двумя строками у левого края. Сведений у правого края нет. ---
+    # --- шапка: знак и название выпуска двумя строками ---
     head = _zone(f'<p style="margin:0;{_font(13, 18, 700, INK, "letter-spacing:0.02em;")}">NOWATER.TECH</p>'
-                 f'<p style="margin:2px 0 0 0;{_font(13, 18)}">{_typo(issue["edition"])}</p>', top=24)
+                 f'<p style="margin:2px 0 0 0;{_font(13, 18)}">{_typo(issue["edition"])}</p>', top=24, bottom=24)
 
-    # --- приветствие и вступление. Приветствие - главное в письме: первая строка стоит самым крупным шрифтом,
-    # остальные под ней, каждая своим абзацем. Вступление с приветствием - обычный абзац, без приветствия -
-    # самая крупная фраза письма. ---
+    # --- открытка и вступление. Приветствие - главное в письме: розовое поле во всю ширину письма, первая строка
+    # стоит самым крупным шрифтом, остальные под ней по центру. Вступление с приветствием - обычный абзац,
+    # без приветствия - самая крупная фраза письма. Блоки письма идут во всю его ширину, а текст в них и между
+    # ними стоит на одной левой линии. ---
+    balance = "text-wrap:balance;"
     hello, *wishes = issue["greeting"] or [""]
     if hello:
-        opening = (f'<h1 style="margin:0;{_font(36, 42, 700, INK, "letter-spacing:-0.02em;")}">{_soft(hello, tail=True)}</h1>'
-                 + "".join(f'<p style="margin:{16 if i == 0 else 8}px 0 0 0;{_font(20, 28)}">{_soft(wish, tail=True, pair=WISH_WORD_LIMIT)}</p>'
-                           for i, wish in enumerate(wishes))).replace(HEART, HEART_MAIL)
-        opening += f'<p style="margin:40px 0 0 0;{_font(17, 27)}">{_soft(lead, tail=True, dash=TEXT_DASH_LIMIT)}</p>'
+        center = "text-align:center;" + balance
+        card = (f'<table {TABLE}><tr><td align="center" bgcolor="{ACCENT}" style="background-color:{ACCENT};padding:44px {MAIL_PAD}px 46px {MAIL_PAD}px;">'
+                f'<h1 style="margin:0;{_font(36, 42, 700, BG, "letter-spacing:-0.02em;" + center)}">{_hello(_soft(hello, tail=True))}</h1>'
+                + "".join(f'<p style="margin:{18 if i == 0 else 6}px auto 0 auto;max-width:{WISH_WIDTH}px;{_font(20, 28, 400, BG, center)}">'
+                          f"{_soft(wish, tail=True, pair=WISH_PAIR_LIMIT)}</p>" for i, wish in enumerate(wishes))
+                + "</td></tr></table>").replace(HEART, HEART_MAIL)
+        opening = card + _zone(f'<p style="margin:0;{_font(17, 27)}">{_soft(lead, tail=True, dash=TEXT_DASH_LIMIT)}</p>', top=36)
     else:
-        opening = f'<p style="margin:0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_soft(_display(lead), tail=True)}</p>'
-    opening = _zone(opening, top=48)
+        opening = _zone(f'<p style="margin:0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_soft(_display(lead), tail=True)}</p>', top=24)
 
-    # --- пункты под своей подписью: номер и метка, заголовок-вывод, первый абзац, у одного из пунктов цифра ---
-    def row(item: dict[str, Any], first: bool) -> str:
-        return (f'<p style="margin:{28 if first else 40}px 0 0 0;{_font(13, 18, 700, ACCENT)}">{H(item["kick"]).replace(" ", NBSP, 1)}</p>'
-                f'<h2 style="margin:6px 0 0 0;{_font(20, 26, 700)}">{_typo(_display(item["title"]), tail=True)}</h2>'
-                + _body(item["text"]) + (_mail_figure(L["figure"], item["figure"]) if item["figure"] else ""))
+    # --- пункты под своей подписью, каждый своей плиткой: номер и метка, заголовок-вывод, первый абзац ---
+    def tile(item: dict[str, Any]) -> str:
+        return (f'<tr><td bgcolor="{PANEL}" style="background-color:{PANEL};padding:22px {MAIL_PAD}px 26px {MAIL_PAD}px;">'
+                f'<p style="margin:0;{_font(13, 18, 700, ACCENT)}">{H(item["kick"]).replace(" ", NBSP, 1)}</p>'
+                f'<h2 style="margin:6px 0 0 0;{_font(20, 26, 700, INK, balance)}">{_typo(_display(item["title"]), tail=True)}</h2>'
+                + _body(item["text"]) + "</td></tr>")
 
-    item_list = _zone(f'<h2 style="margin:0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_typo(L["items"], tail=True)}</h2>'
-                      + "".join(row(item, i == 0) for i, item in enumerate(items)), top=48)
+    def gap(height: int) -> str:
+        return f'<tr><td height="{height}" bgcolor="{BG}" style="height:{height}px;background-color:{BG};font-size:0;line-height:0;">&nbsp;</td></tr>'
+
+    item_list = (_zone(f'<h2 style="margin:0;{_font(26, 33, 700, INK, "letter-spacing:-0.01em;")}">{_typo(L["items"], tail=True)}</h2>', top=44)
+                 + f'<table {TABLE}>{gap(20)}{gap(12).join(tile(item) for item in items)}</table>')
 
     # --- слово автора: отдельный блок с линией слева, идет в письмо целиком ---
     closing_block = ""
@@ -1221,9 +1297,6 @@ def mail_special(issue: dict[str, Any]) -> dict[str, str]:
     text += ["", L["items"]]
     for item in items:
         text += ["", item["kick"], _display(item["title"]), item["text"]]
-        if item["figure"]:
-            f = item["figure"]
-            text += ["", L["figure"], f["value"], _display(f["caption"])] + ([_display(f["note"])] if f["note"] else [])
     if closing:
         text += ["", L["closing"]] + ([_display(closing["title"])] if closing["title"] else []) + _lines(_visible(closing["text"]))
     text += ["", L["button"], url]
