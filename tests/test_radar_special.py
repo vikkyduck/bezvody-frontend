@@ -190,6 +190,34 @@ class SpecialIssueTest(unittest.TestCase):
         self.refused(marked, "closing.text: точка с запятой")
         self.refused({**EXAMPLE, "labels": {"main": "Главный сигнал"}}, "labels.main: такой подписи нет")
 
+    def test_last_row_of_the_page_map_is_filled_to_the_edge(self):
+        def classes(issue: dict) -> list[str]:
+            return re.findall(r'<a class="(tile[^"]*)"', render.build(issue)[1])
+
+        # В образце две малые плитки стоят рядом с большой: свободного места в ряду нет.
+        self.assertEqual(classes(copy.deepcopy(EXAMPLE)), ["tile tile-hero", "tile", "tile tile-figure"])
+        more = [{"title": f"Пункт {n}", "text": f"Текст пункта ([источник](https://example.com/{n}))."} for n in range(3, 6)]
+        # Пять пунктов и цифра: пятая малая плитка одна в ряду под большой и занимает весь ряд.
+        five = copy.deepcopy(EXAMPLE)
+        five["items"] += more
+        del five["closing"]
+        self.assertEqual(classes(five)[-1], "tile tile-figure tile-w4")
+        # Со словом автора малых плиток шесть: в последнем ряду две, вторая занимает три колонки из четырех.
+        six = copy.deepcopy(EXAMPLE)
+        six["items"] += more
+        self.assertEqual(classes(six)[-2:], ["tile tile-figure", "tile tile-w3"])
+        # Три пункта без цифры: третья плитка одна в своем ряду рядом с большой и занимает обе колонки.
+        three = copy.deepcopy(EXAMPLE)
+        three["items"] = [{key: value for key, value in item.items() if key != "figure"} for item in three["items"]] + more[:1]
+        del three["closing"]
+        self.assertEqual(classes(three), ["tile tile-hero", "tile", "tile"])
+        four = copy.deepcopy(three)
+        four["items"] += more[1:2]
+        self.assertEqual(classes(four)[-1], "tile tile-w2")
+        # На телефоне карта в одну колонку, поэтому ширина плитки задана только для широкого экрана.
+        page = render.build(five)[1]
+        self.assertIn("@media (min-width:640px){.tile-w2{grid-column:span 2}.tile-w3{grid-column:span 3}.tile-w4{grid-column:span 4}}", page)
+
     def test_optional_parts_can_be_absent(self):
         bare = {key: copy.deepcopy(EXAMPLE[key]) for key in ("kind", "period", "edition", "subject", "summary")}
         bare["items"] = [{"title": "Пункт", "text": "Текст пункта ([источник](https://example.com/one))."}]
