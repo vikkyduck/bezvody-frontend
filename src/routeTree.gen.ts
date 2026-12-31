@@ -15,6 +15,10 @@ import { Route as KomandaRouteImport } from './routes/komanda'
 import { Route as PlatformaRouteImport } from './routes/platforma'
 import { Route as PmRouteImport } from './routes/pm'
 import { Route as VhodRouteImport } from './routes/vhod'
+import { Route as DigestIndexRouteImport } from './routes/digest.index'
+import { Route as DigestOtpiskaRouteImport } from './routes/digest.otpiska'
+import { Route as DigestPodtverzhdenieRouteImport } from './routes/digest.podtverzhdenie'
+import { Route as DigestSoglasieRouteImport } from './routes/digest.soglasie'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +50,26 @@ const VhodRoute = VhodRouteImport.update({
   path: '/vhod',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DigestIndexRoute = DigestIndexRouteImport.update({
+  id: '/digest/',
+  path: '/digest/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DigestOtpiskaRoute = DigestOtpiskaRouteImport.update({
+  id: '/digest/otpiska',
+  path: '/digest/otpiska',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DigestPodtverzhdenieRoute = DigestPodtverzhdenieRouteImport.update({
+  id: '/digest/podtverzhdenie',
+  path: '/digest/podtverzhdenie',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DigestSoglasieRoute = DigestSoglasieRouteImport.update({
+  id: '/digest/soglasie',
+  path: '/digest/soglasie',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +78,10 @@ export interface FileRoutesByFullPath {
   '/platforma': typeof PlatformaRoute
   '/pm': typeof PmRoute
   '/vhod': typeof VhodRoute
+  '/digest/otpiska': typeof DigestOtpiskaRoute
+  '/digest/podtverzhdenie': typeof DigestPodtverzhdenieRoute
+  '/digest/soglasie': typeof DigestSoglasieRoute
+  '/digest/': typeof DigestIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +90,10 @@ export interface FileRoutesByTo {
   '/platforma': typeof PlatformaRoute
   '/pm': typeof PmRoute
   '/vhod': typeof VhodRoute
+  '/digest/otpiska': typeof DigestOtpiskaRoute
+  '/digest/podtverzhdenie': typeof DigestPodtverzhdenieRoute
+  '/digest/soglasie': typeof DigestSoglasieRoute
+  '/digest': typeof DigestIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,13 +103,48 @@ export interface FileRoutesById {
   '/platforma': typeof PlatformaRoute
   '/pm': typeof PmRoute
   '/vhod': typeof VhodRoute
+  '/digest/otpiska': typeof DigestOtpiskaRoute
+  '/digest/podtverzhdenie': typeof DigestPodtverzhdenieRoute
+  '/digest/soglasie': typeof DigestSoglasieRoute
+  '/digest/': typeof DigestIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/admin' | '/komanda' | '/platforma' | '/pm' | '/vhod'
+  fullPaths:
+    | '/'
+    | '/admin'
+    | '/komanda'
+    | '/platforma'
+    | '/pm'
+    | '/vhod'
+    | '/digest/otpiska'
+    | '/digest/podtverzhdenie'
+    | '/digest/soglasie'
+    | '/digest/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin' | '/komanda' | '/platforma' | '/pm' | '/vhod'
-  id: '__root__' | '/' | '/admin' | '/komanda' | '/platforma' | '/pm' | '/vhod'
+  to:
+    | '/'
+    | '/admin'
+    | '/komanda'
+    | '/platforma'
+    | '/pm'
+    | '/vhod'
+    | '/digest/otpiska'
+    | '/digest/podtverzhdenie'
+    | '/digest/soglasie'
+    | '/digest'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/komanda'
+    | '/platforma'
+    | '/pm'
+    | '/vhod'
+    | '/digest/otpiska'
+    | '/digest/podtverzhdenie'
+    | '/digest/soglasie'
+    | '/digest/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -87,6 +154,10 @@ export interface RootRouteChildren {
   PlatformaRoute: typeof PlatformaRoute
   PmRoute: typeof PmRoute
   VhodRoute: typeof VhodRoute
+  DigestOtpiskaRoute: typeof DigestOtpiskaRoute
+  DigestPodtverzhdenieRoute: typeof DigestPodtverzhdenieRoute
+  DigestSoglasieRoute: typeof DigestSoglasieRoute
+  DigestIndexRoute: typeof DigestIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -133,6 +204,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VhodRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/digest/': {
+      id: '/digest/'
+      path: '/digest'
+      fullPath: '/digest/'
+      preLoaderRoute: typeof DigestIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/digest/otpiska': {
+      id: '/digest/otpiska'
+      path: '/digest/otpiska'
+      fullPath: '/digest/otpiska'
+      preLoaderRoute: typeof DigestOtpiskaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/digest/podtverzhdenie': {
+      id: '/digest/podtverzhdenie'
+      path: '/digest/podtverzhdenie'
+      fullPath: '/digest/podtverzhdenie'
+      preLoaderRoute: typeof DigestPodtverzhdenieRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/digest/soglasie': {
+      id: '/digest/soglasie'
+      path: '/digest/soglasie'
+      fullPath: '/digest/soglasie'
+      preLoaderRoute: typeof DigestSoglasieRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -143,6 +242,10 @@ const rootRouteChildren: RootRouteChildren = {
   PlatformaRoute: PlatformaRoute,
   PmRoute: PmRoute,
   VhodRoute: VhodRoute,
+  DigestOtpiskaRoute: DigestOtpiskaRoute,
+  DigestPodtverzhdenieRoute: DigestPodtverzhdenieRoute,
+  DigestSoglasieRoute: DigestSoglasieRoute,
+  DigestIndexRoute: DigestIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

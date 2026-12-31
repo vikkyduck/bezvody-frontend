@@ -26,12 +26,21 @@ export function Landing() {
   return (
     <div className="stage flex min-h-screen flex-col bg-background font-sans">
       {/* Шапка: бренд и единственное действие. Плашку заменила линия —
-          заполненный прямоугольник кричал громче заголовка. */}
-      <header className="rise flex flex-none items-center justify-between px-6 pt-7 sm:px-10 md:px-[4.1vw] md:pt-10">
+          заполненный прямоугольник кричал громче заголовка.
+          Ссылка на рассылку стоит рядом тихой строкой: вход остается главным. */}
+      <header className="rise flex flex-none items-center justify-between gap-4 px-6 pt-7 sm:px-10 md:px-[4.1vw] md:pt-10">
         <span className="text-[12px] font-extrabold tracking-[0.02em]">NOWATER.TECH</span>
-        <Link to="/vhod" className="action-line">
-          Войти
-        </Link>
+        <nav className="flex items-center gap-5 sm:gap-8" aria-label="Разделы сайта">
+          <Link
+            to="/digest"
+            className="inline-flex min-h-11 items-center text-[10px] font-bold uppercase tracking-[0.18em] text-[color:var(--color-text-secondary)] transition-colors hover:text-[color:var(--color-text-primary)]"
+          >
+            Дайджест ИИ
+          </Link>
+          <Link to="/vhod" className="action-line">
+            Войти
+          </Link>
+        </nav>
       </header>
 
       <section className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col px-6 pb-10 pt-[14vh] sm:px-10 sm:pb-12 md:px-[4.1vw] md:pb-[6.5vh] md:pt-[17vh]">
