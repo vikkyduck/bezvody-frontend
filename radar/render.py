@@ -82,6 +82,8 @@ LABELS = {
     "col_feature": "Идея фичи",
     "col_question": "Вопрос для понимания актуальности у клиентов",
 }
+# Выпуск за две недели выходит вместо двух еженедельных, например после каникул: в подписях стоят две недели.
+LABELS_TWO_WEEKS = {**LABELS, "main": "Главный сигнал двух недель", "figure": "Цифра двух недель"}
 TABLE_KEYS = ["signal", "segment", "contour", "feature", "question"]
 
 
@@ -179,8 +181,9 @@ def check(issue: Any) -> dict[str, Any]:
     period = issue.get("period") if isinstance(issue.get("period"), dict) else {}
     start = _date(period.get("start"), "period.start", problems)
     end = _date(period.get("end"), "period.end", problems)
-    if start and end and (end - start).days != 6:
-        problems.append("period: неделя - это 7 дней, например 2026-11-17 и 2026-11-23")
+    days = (end - start).days + 1 if start and end else 0
+    if days and days not in (7, 14):
+        problems.append("period: выпуск выходит за неделю (7 дней, например 2026-11-17 и 2026-11-23) или за две недели (14 дней)")
     subject = _text(issue.get("subject"), "subject", problems)
     if subject and len(subject.split()) > 10:
         problems.append("subject: тема длиннее 10 слов")
@@ -192,12 +195,13 @@ def check(issue: Any) -> dict[str, Any]:
     if number is not None and (isinstance(number, bool) or not isinstance(number, int) or number < 1):
         problems.append("number: номер выпуска - целое число от 1")
         number = None
-    labels = _labels(issue.get("labels"), LABELS, problems)
+    labels = _labels(issue.get("labels"), LABELS_TWO_WEEKS if days == 14 else LABELS, problems)
     main_texts = {key: _text(main.get(key), f"main_signal.{key}", problems) for key in ("what", "why", "product", "question")}
     clean: dict[str, Any] = {
         "name": name,
         "edition": f"{name}. Выпуск {number}" if number else name,
         "labels": labels,
+        "span": "двух недель" if days == 14 else "недели",
         "audience": _text(issue.get("audience") or "Авито Товары", "audience", problems),
         "subject": subject,
         "summary": _text(issue.get("summary"), "summary", problems),
@@ -453,7 +457,7 @@ def _p(text: str) -> str:
 
 def _signals_label(issue: dict[str, Any]) -> str:
     n = len(issue["signals"])
-    return issue["labels"]["signals"] or f"Еще {n} {_count(n, 'сигнал', 'сигнала', 'сигналов')} недели"
+    return issue["labels"]["signals"] or f"Еще {n} {_count(n, 'сигнал', 'сигнала', 'сигналов')} {issue['span']}"
 
 
 def _count(n: int, one: str, few: str, many: str) -> str:
