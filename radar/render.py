@@ -320,15 +320,27 @@ CSS = BASE_CSS + (
     ".essence{margin:10px 0 0;max-width:42ch;font-size:clamp(21px,2.4vw,28px);line-height:1.35}"
     ".intro p:not(.label):not(.essence){max-width:62ch}"
     # Карта выпуска. Растягивание плитки объявлено только на широком экране: на узком оно ломает правый край сетки.
+    # Решение Виктории от 01.01.2027 по замеру в Chromium: на экране 640-959 px карта стоит в две колонки, большая
+    # плитка - во всю ширину, в четыре колонки карта встает с 960 px. Раньше четыре колонки начинались с 640 px,
+    # строка малой плитки на таком экране была 99 px: цифра недели, метка и слова заголовка выходили за край плитки,
+    # страница получала прокрутку вбок. Теперь самая узкая строка малой плитки - 179 px на экране 960 px,
+    # а в браузере, где полоса прокрутки занимает 15 px ширины окна, - 175 px.
+    # Текст плитки переносится внутри плитки: слово длиннее строки делится по буквам. Рамка метки не шире строки.
+    # Цифра недели в узкой плитке меньше: 21% ширины строки плитки, от 32 до 48 px, на экране 960 px это 37,6 px.
+    # Размер считается от ширины плитки (container-type, единица cqi). Браузер, который таких единиц не знает
+    # (до Chrome 105, Safari 16, Firefox 110), берет строку выше и показывает цифру прежним размером 48 px.
     ".bento{display:grid;grid-template-columns:1fr;gap:12px;grid-auto-rows:minmax(120px,auto);margin:0 0 64px}"
-    ".tile{display:flex;flex-direction:column;gap:10px;min-width:0;padding:20px;background:#1A1C21;border-top:2px solid #E4A9CE;color:#EEF2F8;text-decoration:none}"
-    ".tile:hover{background:#21242B}.tile .t{font-size:20px;line-height:1.2;overflow-wrap:anywhere}.tile .d{font-size:16px;line-height:1.5}"
+    ".tile{display:flex;flex-direction:column;gap:10px;min-width:0;padding:20px;background:#1A1C21;border-top:2px solid #E4A9CE;color:#EEF2F8;"
+    "text-decoration:none;overflow-wrap:anywhere;container-type:inline-size}"
+    ".tile:hover{background:#21242B}.tile .t{font-size:20px;line-height:1.2}.tile .d{font-size:16px;line-height:1.5}"
     ".tile .n{margin-top:auto;font-size:12px;line-height:18px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#E4A9CE}"
-    ".tile .v{font-size:48px;line-height:1.02;color:#E4A9CE}"
-    "@media (min-width:640px){.bento{grid-template-columns:repeat(4,1fr)}.tile-hero{grid-column:span 2;grid-row:span 2;padding:28px}"
-    ".tile-hero .t{font-size:32px;line-height:1.1}.tile-hero .d{font-size:17px}}"
+    ".tile .v{font-size:48px;font-size:clamp(32px,21cqi,48px);line-height:1.02;color:#E4A9CE}"
+    "@media (min-width:640px){.bento{grid-template-columns:repeat(2,1fr)}.tile-hero{grid-column:span 2;padding:28px}"
+    ".tile-hero .t{font-size:32px;line-height:1.1}.tile-hero .d{max-width:62ch;font-size:17px}}"
+    "@media (min-width:960px){.bento{grid-template-columns:repeat(4,1fr)}.tile-hero{grid-row:span 2}}"
     ".tags{margin:12px 0 0}.tile .tags{margin:0}"
-    ".tag{display:inline-block;border:1px solid #E4A9CE;color:#E4A9CE;padding:3px 10px;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}"
+    ".tag{display:inline-block;max-width:100%;overflow-wrap:anywhere;border:1px solid #E4A9CE;color:#E4A9CE;padding:3px 10px;font-size:11px;line-height:16px;"
+    "font-weight:700;letter-spacing:.08em;text-transform:uppercase}.nb{white-space:nowrap}"
     # Оглавление и колонка чтения.
     ".layout{display:block;padding-bottom:8px}"
     ".toc{margin:0 0 48px;background:#1A1C21;padding:18px 20px}.toc .label{margin-bottom:6px}.toc ol{list-style:none;margin:0;padding:0}.toc li{margin:0}"
@@ -389,6 +401,13 @@ LAST_WORDS = re.compile(r"(\S+)\s+(\S+)$")
 CHAIN_LIMIT = 16      # два последних слова строки и слово с тире: строка сути и заголовка письма, 26 px
 TEXT_DASH_LIMIT = 20  # слово с тире в абзаце письма и в тексте страницы, 16-21 px
 H1_DASH_LIMIT = 12    # слово с тире в главном заголовке страницы, 36 px
+# Слово с дефисом в малой плитке карты выпуска, 20 px. Самая узкая строка такой плитки - 179 px на экране шириной
+# 960 px и 175 px там, где полоса прокрутки занимает 15 px ширины окна. Слово, которому запрещен перенос, по буквам
+# не делится: если оно шире строки, оно выходит за край плитки. Замер 01.01.2027 в Chromium: проверенные слова
+# из 12 знаков занимают до 145 px ("ИИ-помощники"), слово из 16 знаков - 177 px ("ИИ-консультантов"), в строку
+# 175 px оно не входит. Слову до 12 знаков перенос по дефису запрещен, как везде. Слово длиннее в малой плитке
+# может перенестись по дефису.
+TILE_COMPOUND_LIMIT = 12
 
 
 def _dash(escaped: str, limit: int, lead: int = 0) -> str:
@@ -408,13 +427,15 @@ def _open_chain(markup: str) -> int:
     return len(re.search(r"[^ \t\r\n]*$", html.unescape(re.sub(r"<[^>]+>", "", markup))).group(0))
 
 
-def _typo(text: str, *, tail: bool = False, dash: int = CHAIN_LIMIT, lead: int = 0, pair: int = CHAIN_LIMIT) -> str:
+def _typo(text: str, *, tail: bool = False, dash: int = CHAIN_LIMIT, lead: int = 0, pair: int = CHAIN_LIMIT, compound: int = 0) -> str:
     """Экранированный текст с неразрывными пробелами. tail - связать два последних слова строки.
 
     pair - сколько знаков может быть в связке двух последних слов: строке шрифтом мельче заголовка можно больше.
     dash - сколько знаков может быть в связке слова с тире в этом месте. 0 - тире не привязывать:
     так набраны узкие ячейки и плитки, где связка вытолкнула бы текст за край.
-    lead - сколько знаков слова стоит перед этим текстом, если текст - кусок строки со ссылками."""
+    lead - сколько знаков слова стоит перед этим текстом, если текст - кусок строки со ссылками.
+    compound - сколько знаков может быть в слове с дефисом, которому запрещен перенос по дефису. 0 - сколько угодно.
+    Предел нужен малой плитке карты выпуска: слово шире ее строки вышло бы за край плитки."""
     out = H(text)
     out = DIGIT_GROUPS.sub(NBSP, out)
     # Год к следующему слову не привязывается: "с мая 2026 обратная доставка".
@@ -430,7 +451,11 @@ def _typo(text: str, *, tail: bool = False, dash: int = CHAIN_LIMIT, lead: int =
             last = html.unescape(found.group(1) + " " + found.group(2))
             return found.group(1) + (NBSP if len(last) <= pair else " ") + found.group(2)
         out = LAST_WORDS.sub(bind, out)
-    return SHORT_COMPOUND.sub(r'<span style="white-space:nowrap;">\1</span>', out)
+
+    def whole(found: re.Match) -> str:
+        word = found.group(1)  # в слове только буквы и дефис: длина в разметке равна длине на экране
+        return f'<span style="white-space:nowrap;">{word}</span>' if not compound or len(word) <= compound else word
+    return SHORT_COMPOUND.sub(whole, out)
 
 
 def _rich(text: str, link_style: str = "") -> str:
@@ -453,6 +478,24 @@ def _rich(text: str, link_style: str = "") -> str:
 
 def _p(text: str) -> str:
     return "".join(f"<p>{_rich(part)}</p>" for part in _lines(text))
+
+
+# Метка сигнала ("первоисточник - исследование компании") набрана мелко и стоит в плитке карты, где строка короче
+# всего. Типограф метку не трогает, правило у нее одно: строка не начинается с тире и с дефиса внутри слова.
+# Неразрывного пробела для этого мало: слово шире строки плитка делит по буквам, и такой перенос может встать
+# перед дефисом. Поэтому конец слова перед дефисом, до трех знаков, и сам дефис стоят в куске без переноса.
+# Кусок короткий и помещается в любую плитку, начало слова переносится как обычно.
+TAG_DASH = re.compile(r"(\S{1,3})(?:(\s+)-(?=\s)|-(?=\S))")
+
+
+def _tag(badge: str) -> str:
+    """Текст метки в HTML: все экранировано, слова те же, строка с дефиса не начинается."""
+    out, last = [], 0
+    for found in TAG_DASH.finditer(badge):
+        out.append(H(badge[last:found.start()]))
+        out.append(f'<span class="nb">{H(found.group(1))}{NBSP if found.group(2) else ""}-</span>')
+        last = found.end()
+    return "".join(out) + H(badge[last:])
 
 
 def _signals_label(issue: dict[str, Any]) -> str:
@@ -557,7 +600,7 @@ def page(issue: dict[str, Any]) -> str:
         return f'<{tag} class="label">{H(text)}</{tag}>'
 
     def tags(badge: str, tag: str = "p") -> str:
-        return f'<{tag} class="tags"><span class="tag">{H(badge)}</span></{tag}>' if badge else ""
+        return f'<{tag} class="tags"><span class="tag">{_tag(badge)}</span></{tag}>' if badge else ""
 
     def lead(text: str) -> str:
         """Первый абзац набран крупнее: по нему читатель решает, читать ли раздел дальше."""
@@ -581,16 +624,22 @@ def page(issue: dict[str, Any]) -> str:
     def tile(anchor: str, kind: str, inner: str) -> str:
         return f'<a class="tile{kind}" href="#{anchor}">{inner}</a>'
 
+    def small(text: str, **how: int) -> str:
+        """Текст малой плитки: длинное слово с дефисом в ней может перенестись по дефису, иначе оно выйдет за край."""
+        return _typo(text, compound=TILE_COMPOUND_LIMIT, **how)
+
     tiles = [tile("main", " tile-hero", tags(m["badge"], "span") + f'<span class="t">{_typo(m["title"])}</span>'
                   f'<span class="d">{_typo(_first_sentence(m["why"]))}</span><span class="n">{H(L["main"])}</span>')]
-    tiles += [tile(f"signal-{n}", "", tags(s["badge"], "span") + f'<span class="t">{_typo(s["title"])}</span><span class="n">{n:02d}</span>')
+    tiles += [tile(f"signal-{n}", "", tags(s["badge"], "span") + f'<span class="t">{small(s["title"])}</span><span class="n">{n:02d}</span>')
               for n, s in enumerate(signals, 2)]
     if f:
-        # На экране шириной 640 px строка в плитке - 99 px: связка слова с тире в нее не помещается, тире не привязано.
+        # Тире в подписи цифры остается со словом перед ним, как в остальном тексте страницы. До 01.01.2027 оно
+        # не было привязано: строка этой плитки на экране 640 px была 99 px. Теперь строка не уже 175 px, а связка
+        # слова с тире до 16 знаков шрифтом 16 px по замеру занимает до 146 px.
         tiles.append(tile("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
-                          f'<span class="d">{_typo(f["caption"], dash=0)}</span><span class="n">{H(L["figure"])}</span>'))
+                          f'<span class="d">{small(f["caption"])}</span><span class="n">{H(L["figure"])}</span>'))
     if len(tiles) % 2 == 0:  # малых плиток нечетное число: последний ряд дополняет плитка сводной таблицы
-        tiles.append(tile("product", "", f'<span class="t">{_typo(L["table"])}</span>'))
+        tiles.append(tile("product", "", f'<span class="t">{small(L["table"])}</span>'))
     bento = '<nav class="bento" aria-label="Карта выпуска">' + "".join(tiles) + "</nav>"
 
     figure = ""
