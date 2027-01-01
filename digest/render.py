@@ -245,7 +245,7 @@ def page(issue: dict[str, Any]) -> str:
         return "<ul>" + "".join(f"<li>{R._rich(item)}</li>" for item in items) + "</ul>"
 
     intro = (f'<section class="intro">{label(issue["edition"] + " · " + period)}'
-             f'<h1>{R._typo(issue["subject"], dash=R.H1_DASH_LIMIT)}</h1>{label(L["summary"])}'
+             f'{R._heading(1, issue["subject"], dash=R.H1_DASH_LIMIT)}{label(L["summary"])}'
              f'<p class="essence">{R._typo(issue["summary"], tail=True)}</p></section>')
     tiles = (f'<a class="tile tile-hero" href="#main"><span class="tags">{tag(m["service"], m["plan"], _day(m["date"]))}</span>'
              f'<span class="t">{R._typo(m["short"], dash=0)}</span><span class="n">{H(L["main"])}</span></a>')
@@ -258,7 +258,7 @@ def page(issue: dict[str, Any]) -> str:
               f'<p class="caption">{R._typo(f["caption"])}</p>{R._p(f["note"]) if f["note"] else ""}</div>') if f else ""
     parts = [("main", "01", m["short"],
               f'{label("01 · " + L["main"])}<p class="tags">{tag(m["service"], _day(m["date"]), m["source_kind"])}</p>'
-              f'<h2>{R._typo(m["title"], dash=R.TEXT_DASH_LIMIT)}</h2>{label(L["what"], "h3")}'
+              f'{R._heading(2, m["title"], dash=R.TEXT_DASH_LIMIT)}{label(L["what"], "h3")}'
               + "".join(("<p class=\"thesis\">" if i == 0 else "<p>") + R._rich(part) + "</p>" for i, part in enumerate(R._lines(m["what"])))
               + f'{label(L["steps"], "h3")}<ol class="steps">' + "".join(f"<li>{R._rich(step)}</li>" for step in m["steps"]) + "</ol>"
               + f'<div class="panel ask">{label(L["prompt"])}{R._p(quoted(m["prompt"]))}</div>{figure}'
