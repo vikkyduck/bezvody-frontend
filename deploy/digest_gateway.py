@@ -548,8 +548,9 @@ def letter(raw: bytes, number: str) -> tuple[dict, str, float]:
 
 def message(mail: dict, subject: str, text: str, page: str = "", *, to: str = "", unsubscribe: str = "", bulk: bool = True) -> EmailMessage:
     """Письмо выпуска идет скрытой копией: в поле "Кому" стоит отправитель, адрес подписчика шлюз
-    называет почтовому серверу отдельно. Письмо подтверждения адресовано самому человеку: оно не
-    рассылка (bulk=False), но кнопку отписки почтовой программе тоже дает."""
+    называет почтовому серверу отдельно. Приветственное письмо адресовано самому человеку: оно не
+    рассылка (bulk=False), но кнопку отписки почтовой программе тоже дает. Письмо подтверждения идет
+    без unsubscribe: заголовков отписки у него нет, почему - в confirmation."""
     msg = EmailMessage()
     msg["From"] = formataddr((mail.get("name") or "", mail["from"]))
     msg["To"] = to or mail["from"]
@@ -627,12 +628,16 @@ CONFIRM_HTML = (
 
 def confirmation(mail: dict, to: str, key: str) -> EmailMessage:
     """Текст письма подтверждения задан здесь целиком: сайт передает шлюзу только адрес и ключ.
-    Тот же ключ стоит в ссылке отписки: по ней заявка удаляется."""
+    Тот же ключ стоит в ссылке отписки в подвале: заявку удаляет кнопка на странице, а не сам переход.
+
+    Заголовков отписки в один клик у этого письма нет. По ним почтовая программа показывает свою кнопку
+    отписки, и ее запрос удалил бы заявку мимо кнопки на странице. Удаленную заявку человек уже не
+    подтвердит. Такие заголовки несут только письма подтвердившим: письмо выпуска и приветственное."""
     link, off = f"{CONFIRM}?k={key}", f"{UNSUBSCRIBE}?k={key}"
     page = (CONFIRM_HTML.replace("{subject}", html.escape(CONFIRM_SUBJECT)).replace("{link}", link)
             .replace("{unsubscribe}", off).replace("{off}", html.escape(CONFIRM_OFF)))
     text = CONFIRM_TEXT.format(link=link, foot=CONFIRM_FOOT, off=CONFIRM_OFF, unsubscribe=off)
-    return message(mail, CONFIRM_SUBJECT, text, page, to=to, unsubscribe=off, bulk=False)
+    return message(mail, CONFIRM_SUBJECT, text, page, to=to, bulk=False)
 
 
 # ---------- приветственное письмо ----------

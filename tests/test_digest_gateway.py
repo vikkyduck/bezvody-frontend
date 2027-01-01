@@ -929,9 +929,10 @@ class GatewayTest(unittest.TestCase):
         self.assertNotIn("{", page.split("</head>")[1])  # все подстановки сделаны
         # Слова ссылки те же, что в письме выпуска.
         self.assertIn(f'FOOT_LINK = "{gateway.CONFIRM_OFF}"', (ROOT / "digest" / "render.py").read_text(encoding="utf-8"))
-        # Почтовая программа показывает свою кнопку отписки. Рассылкой письмо подтверждения не помечено.
-        self.assertEqual(message["List-Unsubscribe"], f"<{off}>")
-        self.assertEqual(message["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+        # Кнопки отписки почтовой программе письмо не дает: ее запрос удалил бы заявку мимо кнопки на странице,
+        # а удаленную заявку человек уже не подтвердит. Рассылкой письмо подтверждения не помечено.
+        self.assertIsNone(message["List-Unsubscribe"])
+        self.assertIsNone(message["List-Unsubscribe-Post"])
         self.assertIsNone(message["Precedence"])
         self.assertIsNone(message["List-Id"])
         self.assertEqual(message["To"], "new@example.com")
@@ -1008,6 +1009,28 @@ https://nowater.tech/digest/otpiska?k=AAAAAAAAAAAAAAAAAAAAAAAA
         self.assertEqual(set(re.findall(r"#[0-9A-Fa-f]{6}", page)), {"#131417", "#EEF2F8", "#E4A9CE"})
         self.assertEqual(set(re.findall(r"font-size:(\d+)px", page)), {"13", "17"})
         self.assertNotRegex(page, r"<img|<script|<style|<link|@import|url\(")
+
+    def test_only_letters_to_confirmed_subscribers_carry_the_one_click_headers(self):
+        """Кнопка отписки почтовой программы отписывает без страницы сайта. Ее получают только письма
+        подтвердившим: приветственное и письмо выпуска. Заявку без подтверждения удаляет кнопка на странице."""
+        mail = {"from": "vu@example.com", "name": "Виктория Уткина"}
+        key = KEYS["anna@example.com"]
+        off = f"{UNSUBSCRIBE}?k={key}"
+        asked = gateway.confirmation(mail, "anna@example.com", key)
+        hello = gateway.welcome(mail, "anna@example.com", key)
+        self.assertEqual((asked["List-Unsubscribe"], asked["List-Unsubscribe-Post"]), (None, None))
+        self.assertEqual((hello["List-Unsubscribe"], hello["List-Unsubscribe-Post"]), (f"<{off}>", "List-Unsubscribe=One-Click"))
+        # Ссылка отписки в подвале письма подтверждения остается: по ней открывается страница с кнопкой.
+        self.assertIn(off, asked.get_body(("plain",)).get_content())
+        self.assertIn(f'href="{off}"', asked.get_body(("html",)).get_content())
+        # Письмо выпуска: заголовки стоят у письма каждому подписчику.
+        self.prepare()
+        self.clock = NOON + 60
+        self.run_gateway("send 7", letter())
+        issue = [message for to, message in self.mail.sent if to == "anna@example.com"][-1]
+        self.assertEqual((issue["List-Unsubscribe"], issue["List-Unsubscribe-Post"]), (f"<{off}>", "List-Unsubscribe=One-Click"))
+        # Правило записано для следующих правок.
+        self.assertIn("нет заголовков отписки в один клик", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_welcome_letter_keeps_only_the_parts_that_are_ready(self):
         """Пока нет формы для задач, выпуска для примера и личного ящика в настройках, письмо эти части пропускает."""
