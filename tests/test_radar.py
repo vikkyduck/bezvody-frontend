@@ -12,7 +12,6 @@ import io
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -31,6 +30,7 @@ def load(name: str, path: Path):
 
 render = load("radar_render", ROOT / "radar" / "render.py")
 gateway = load("radar_gateway", ROOT / "deploy" / "radar_gateway.py")
+chromium = load("chromium_probe", ROOT / "tests" / "chromium.py")
 EXAMPLE = json.loads((ROOT / "radar" / "example-issue.json").read_text(encoding="utf-8"))
 URL = "https://nowater.tech/AI-radar/Avito/Goods/17.11-23.11.26"
 
@@ -42,13 +42,11 @@ def visible(markup: str) -> str:
 
 
 # Замер карты выпуска на готовой странице в Chromium: что шире экрана, что вышло за строку плитки, какая строка
-# метки или подписи начинается с дефиса. Идет там, где есть node и Playwright с Chromium. Где их нет или браузер
-# не запустился, замер не проводится и тест пропускается: эти же тесты сервер запускает перед обновлением шлюза
-# (deploy/radar_update.py), и отсутствие браузера не должно останавливать обновление.
+# метки или подписи начинается с дефиса. Как идет замер и когда тест пропускается, сказано в tests/chromium.py.
 MAP_WIDTHS = [320, 390, 475, 639, 640, 641, 700, 720, 760, 800, 818, 900, 930, 959, 960, 961, 1000, 1100, 1159, 1180, 1440]
+# Заголовки замеряются на каждой ширине телефона и на нескольких экранах шире.
+HEAD_WIDTHS = [*range(320, 431), 480, 600, 639, 640, 768, 959, 960, 1024, 1180, 1440]
 MAP_PROBE = r"""
-const { pathToFileURL } = require('url');
-
 function probe() {
   const doc = document.documentElement;
   const round = (x) => Math.round(x * 100) / 100;
@@ -94,36 +92,6 @@ function probe() {
   }
   return row;
 }
-
-async function measure() {
-  let chromium;
-  try { ({ chromium } = require('playwright')); } catch (error) { return { skip: 'нет Playwright' }; }
-  let browser;
-  try { browser = await chromium.launch(); } catch (error) { return { skip: 'Chromium не запустился' }; }
-  try {
-    const [widths, ...files] = process.argv.slice(2);
-    const rows = [];
-    for (const file of files) {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-      await page.goto(pathToFileURL(file).href);
-      await page.evaluate(() => document.fonts.ready);
-      const manrope = await page.evaluate(() => [...document.fonts].some((font) => font.family.includes('Manrope') && font.status === 'loaded'));
-      if (!manrope) return { skip: 'шрифт Manrope на странице не загрузился' };
-      for (const width of widths.split(',').map(Number)) {
-        await page.setViewportSize({ width, height: 900 });
-        rows.push({ page: file.replace(/^.*[\\/]/, ''), width, ...(await page.evaluate(probe)) });
-      }
-      await page.close();
-    }
-    return { rows };
-  } catch (error) {
-    return { skip: 'замер в Chromium оборвался: ' + String(error).slice(0, 200) };
-  } finally {
-    await browser.close().catch(() => {});
-  }
-}
-
-measure().then((result) => console.log(JSON.stringify(result)));
 """
 
 
@@ -384,9 +352,9 @@ class RenderTest(unittest.TestCase):
         clean = render.check(EXAMPLE)
         page = render.page(clean)
         # Первый экран: один главный заголовок, суть, карта выпуска. Главный сигнал - большая плитка.
-        self.assertEqual(page.count("<h1>"), 1)
+        self.assertEqual(len(re.findall(r"<h1[ >]", page)), 1)
         same = copy.deepcopy(EXAMPLE); same["subject"] = same["main_signal"]["title"]
-        self.assertEqual(render.page(render.check(same)).count("<h1>"), 1)
+        self.assertEqual(len(re.findall(r"<h1[ >]", render.page(render.check(same)))), 1)
         self.assertIn('<a class="tile tile-hero" href="#main">', page)
         for n in range(2, 2 + len(EXAMPLE["signals"])):
             self.assertIn(f'<a class="tile" href="#signal-{n}">', page)
@@ -477,9 +445,10 @@ class RenderTest(unittest.TestCase):
         page = render.page(render.check(issue))
         self.assertIn('<span class="t">Продавцы переходят на&nbsp;ИИ-консультантов</span>', page)
         self.assertIn('<span class="t">Допуск <span style="white-space:nowrap;">ИИ-агентов</span> к&nbsp;чатам</span>', page)
-        # В большой плитке и в заголовке раздела слово стоит целиком, как раньше.
+        # В большой плитке слово стоит целиком, как раньше. В заголовке раздела связка предлога с этим словом шире
+        # строки телефона: она стоит блоком, и кегль заголовка берется по ее ширине.
         self.assertIn('<span class="t">Площадки готовят <span style="white-space:nowrap;">ИИ-консультантов</span></span>', page)
-        self.assertIn('<h2>Продавцы переходят на&nbsp;<span style="white-space:nowrap;">ИИ-консультантов</span></h2>', page)
+        self.assertIn('<h2 style="--w:10.60">Продавцы переходят <span class="hold">на ИИ-консультантов</span></h2>', page)
 
     @unittest.skipUnless(shutil.which("node"), "нужен node")
     def test_issue_map_fits_the_screen_in_chromium(self):
@@ -495,24 +464,9 @@ class RenderTest(unittest.TestCase):
         long["figure"]["caption"] = "рекомендательных алгоритмов площадки - за третий квартал"
         long["table"].append(copy.deepcopy(long["table"][-1]))
         pages = {"example.html": render.page(render.check(EXAMPLE)), "long.html": render.page(render.check(long))}
-        with tempfile.TemporaryDirectory() as folder:
-            files = []
-            for name, markup in pages.items():
-                (Path(folder) / name).write_text(markup, encoding="utf-8")
-                files.append(str(Path(folder) / name))
-            try:
-                done = subprocess.run([shutil.which("node"), "--input-type=commonjs", "-", ",".join(map(str, MAP_WIDTHS)), *files],
-                                      input=MAP_PROBE, text=True, capture_output=True, timeout=180)
-            except subprocess.TimeoutExpired:
-                self.skipTest("замер в Chromium не уложился в 180 секунд")
-        try:
-            report = json.loads(done.stdout.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            self.skipTest("замер в Chromium не запустился: " + done.stderr.strip()[-200:])
-        if "skip" in report:
-            self.skipTest(report["skip"])
-        self.assertEqual(len(report["rows"]), len(pages) * len(MAP_WIDTHS))
-        for row in report["rows"]:
+        rows = chromium.measure(MAP_PROBE, MAP_WIDTHS, pages)
+        self.assertEqual(len(rows), len(pages) * len(MAP_WIDTHS))
+        for row in rows:
             with self.subTest(page=row["page"], width=row["width"]):
                 self.assertEqual(row["tiles"], 5)
                 self.assertEqual(row["columns"], 1 if row["width"] < 640 else 2 if row["width"] < 960 else 4)
@@ -521,6 +475,148 @@ class RenderTest(unittest.TestCase):
                 self.assertEqual(row["dash"], [], "строка метки или подписи начинается с дефиса")
                 # Цифра недели меньше 48 px только в плитке со строкой уже 229 px: на экране 960-1158 px.
                 self.assertEqual(row["figure"] < 48, 960 <= row["width"] <= 1158)
+
+    def test_long_piece_of_a_heading_sets_its_font_size(self):
+        # Решение Виктории от 01.01.2027: тема выпуска и заголовок сигнала на телефоне набраны кеглем, при котором
+        # самое длинное слово и самая длинная связка входят в строку целиком. До этого тема "Мультиплощадочные
+        # продавцы переходят на ИИ-консультантов" делала страницу шире экрана 320 px на 68 px.
+        def h1(text: str) -> str:
+            return render._heading(1, text, tail=True, dash=render.H1_DASH_LIMIT)
+
+        def h2(text: str) -> str:
+            return render._heading(2, text, tail=True)
+
+        # Заголовок, все куски которого входят в строку телефона, собран как раньше.
+        self.assertEqual(h1("Пример темы: один сдвиг недели до 10 слов"), "<h1>Пример темы: один сдвиг недели до&nbsp;10&nbsp;слов</h1>")
+        self.assertEqual(h2("Продавцы отказываются от ИИ-ассистентов"),
+                         '<h2>Продавцы отказываются от&nbsp;<span style="white-space:nowrap;">ИИ-ассистентов</span></h2>')
+        self.assertEqual(h2("Покупатели из Санкт-Петербурга выбирают интернет-магазины"),
+                         "<h2>Покупатели из&nbsp;Санкт-Петербурга выбирают интернет-магазины</h2>")
+        # Слово шире строки стоит блоком с переносом по слогам. Связка стоит блоком, в нем пробел обычный и слово
+        # может перенестись по дефису: так связка переносится, если не входит в строку и наименьшим кеглем.
+        # Ширина самого длинного куска с запасом 3% идет в переменную --w, по ней браузер берет кегль.
+        self.assertEqual(h1("Мультиплощадочные продавцы переходят на ИИ-консультантов"),
+                         '<h1 style="--w:10.60"><span class="hold syl">Мультиплощадочные</span> продавцы переходят '
+                         '<span class="hold">на ИИ-консультантов</span></h1>')
+        self.assertEqual(h2("Клиентоориентированность площадок растет"),
+                         '<h2 style="--w:14.07"><span class="hold syl">Клиентоориентированность</span> площадок&nbsp;растет</h2>')
+        # Кегль темы крупнее кегля заголовка сигнала: та же связка в теме шире строки, в заголовке сигнала входит.
+        self.assertEqual(h1("Площадки разом снижают комиссию"), '<h1 style="--w:9.56">Площадки разом <span class="hold">снижают комиссию</span></h1>')
+        self.assertEqual(h2("Площадки разом снижают комиссию"), "<h2>Площадки разом снижают&nbsp;комиссию</h2>")
+        # Разряды числа в блоке не разрываются. Тире в блоке остается со словом перед ним.
+        self.assertEqual(h2("Площадки закрыли 10 000 мультиаккаунтов за неделю"),
+                         '<h2 style="--w:11.83">Площадки закрыли <span class="hold">10&nbsp;000 мультиаккаунтов</span> за&nbsp;неделю</h2>')
+        self.assertEqual(render._loosen("по&nbsp;маркетплейсам&nbsp;-"), "по маркетплейсам&nbsp;-")
+        # Слово шире строки внутри связки - свой блок с переносом по слогам.
+        self.assertEqual(h1("Торг идет не на маркетплейсах, а в мессенджерах"),
+                         '<h1 style="--w:10.66">Торг идет <span class="hold">не на <span class="hold syl">маркетплейсах,</span></span> '
+                         '<span class="hold">а в мессенджерах</span></h1>')
+        self.assertEqual(h2("Площадки ищут ИИ-телекоммуникационных партнеров"),
+                         '<h2 style="--w:13.81">Площадки ищут <span class="hold">ИИ-<span class="hold syl">телекоммуникационных</span></span> партнеров</h2>')
+        # Текст заголовка экранирован, слова те же.
+        escaped = h1('Клиентоориентированность & "сервис" <b>')
+        self.assertEqual(escaped, '<h1 style="--w:14.07"><span class="hold syl">Клиентоориентированность</span> &amp; &quot;сервис&quot;&nbsp;&lt;b&gt;</h1>')
+        self.assertEqual(visible(escaped).strip(), 'Клиентоориентированность & "сервис" <b>')
+        for text in ("Мультиплощадочные продавцы переходят на ИИ-консультантов", "Торг идет не на маркетплейсах, а в мессенджерах",
+                     "Площадки закрыли 10 000 мультиаккаунтов за неделю"):
+            self.assertEqual(visible(h1(text)).replace("\u00a0", " ").strip(), text)
+        # Ширина строки - сумма ширин знаков в долях кегля. Знак, которого нет в шрифте страницы, считается шириной в кегль.
+        self.assertEqual(render._em("а"), render.GLYPH["а"] / render.GLYPH_EM)
+        self.assertEqual(render._em("₽"), 1)
+        self.assertAlmostEqual(render._em("Мультиплощадочные"), 10.1935)
+        # Страница: заголовки собраны этим правилом, стили считают кегль от ширины экрана и переменной --w.
+        issue = copy.deepcopy(EXAMPLE)
+        issue["subject"] = "Мультиплощадочные продавцы переходят на ИИ-консультантов"
+        issue["main_signal"]["title"] = "Клиентоориентированность площадок растет"
+        issue["signals"][0]["title"] = "Площадки закрыли 10 000 мультиаккаунтов за неделю"
+        page = render.page(render.check(issue))
+        self.assertIn(h1(issue["subject"]) + '<p class="label">', page)
+        self.assertIn(h2(issue["main_signal"]["title"]) + '<h3 class="label">', page)
+        self.assertIn(h2(issue["signals"][0]["title"]) + '<p class="thesis">', page)
+        css = page[page.index("<style>"):page.index("</style>")]
+        self.assertIn("h1{margin:16px 0 0;max-width:max(20ch,calc(var(--w,0)*1em));"
+                      "font-size:min(clamp(36px,5.6vw,68px),max(26px,calc((100vw - 40px)/var(--w,1))));line-height:1.04;font-weight:400}", css)
+        self.assertIn("h2{margin:12px 0 0;font-size:min(clamp(28px,3.4vw,40px),max(22px,calc((100vw - 40px)/var(--w,1))));line-height:1.1;font-weight:400}", css)
+        self.assertIn("h1,h2,h3{overflow-wrap:break-word}.hold{display:inline-block;max-width:100%}.syl{-webkit-hyphens:auto;hyphens:auto}", css)
+        # Кегль считается от строки телефона: экран минус поля страницы по 20 px. Язык страницы назван: без него
+        # браузер не переносит по слогам.
+        self.assertIn("@media (max-width:639px){body{font-size:16px}.top-in,.wrap{padding-left:20px;padding-right:20px}", css)
+        self.assertIn('<html lang="ru">', page)
+        # На странице примера и в письме этих блоков нет: макет письма не меняется.
+        for markup in (render.page(render.check(EXAMPLE)), render.mail(render.check(issue))["html"]):
+            body = markup[markup.index("<body"):]
+            self.assertNotIn("--w", body)
+            self.assertNotIn('class="hold', body)
+
+    def test_glyph_table_matches_the_page_font_in_chromium(self):
+        # Ширину куска заголовка сборщик считает по таблице ширин знаков. Таблица верна, пока шрифт страницы тот же:
+        # тест набирает каждый знак шрифтом страницы и сверяет ширину. При смене шрифта он покажет, что изменилось.
+        words = ["Мультиплощадочные", "на\u00a0ИИ-консультантов", "Клиентоориентированность", "снижают\u00a0комиссию", "с\u00a0маркетплейсов",
+                 "10\u00a0000\u00a0мультиаккаунтов", "Высококвалифицированными", "ИИ-телекоммуникационных", "API-интеграции", "Marketplace-2027"]
+        rows = chromium.measure(chromium.FONT_PROBE, [1280], {"example.html": render.page(render.check(EXAMPLE))},
+                                {"chars": "".join(render.GLYPH), "words": words})
+        found = rows[0]
+        self.assertEqual(len(found["chars"]), len(render.GLYPH))
+        wrong = {ch: (render.GLYPH[ch], width) for ch, width in found["chars"].items() if abs(width - render.GLYPH[ch]) > 0.5}
+        self.assertEqual(wrong, {}, "знак: ширина в таблице GLYPH и ширина в шрифте страницы")
+        # Слово на экране не шире суммы ширин его знаков: шрифт только сдвигает соседние знаки, здесь - не больше чем на 7%.
+        for word, width in zip(words, found["words"]):
+            with self.subTest(word=word):
+                self.assertLessEqual(width, render._em(word) + 0.002)
+                self.assertGreater(width, render._em(word) * 0.93)
+
+    def test_headings_fit_the_phone_screen_in_chromium(self):
+        # Замер готовой страницы на каждой ширине экрана от 320 до 430 px и на нескольких экранах шире: страница
+        # не шире экрана, строка заголовка не выходит за колонку, кегль равен расчету, а пока он выше наименьшего,
+        # ни один кусок не переносится и ни одно слово не разделено.
+        def issue(subject: str, main: str, *titles: str) -> dict:
+            out = copy.deepcopy(EXAMPLE)
+            out["subject"], out["main_signal"]["title"], out["table"][0]["signal"] = subject, main, main
+            while len(out["signals"]) < len(titles):
+                out["signals"].append(copy.deepcopy(out["signals"][1]))
+                out["table"].append(copy.deepcopy(out["table"][-1]))
+            for n, title in enumerate(titles):
+                out["signals"][n]["title"], out["table"][n + 1]["signal"] = title, title
+            return out
+
+        cases = {
+            "example": EXAMPLE,
+            # Тема из постановки от 01.01.2027 и связки предлога со словом через дефис.
+            "chain": issue("Мультиплощадочные продавцы переходят на ИИ-консультантов", "Мультиплощадочные продавцы торгуют с ИИ-консультантами",
+                           "Площадки открывают кабинеты для ИИ-консультантов", "Покупатель выбирает товар без ИИ-консультантов, а не с ними",
+                           "Площадки закрыли 10 000 мультиаккаунтов за неделю"),
+            # Слова из 18-25 букв: на узком экране кегль упирается в наименьший, и слово переносится внутри своего блока.
+            "word": issue("Высококвалифицированными продавцами управляет ИИ", "Клиентоориентированность площадок растет",
+                          "Высококонкурентные категории закрывают для новичков", "Площадки ищут ИИ-телекоммуникационных партнеров",
+                          "Частнопредпринимательская торговля уходит с площадок"),
+            # Два последних слова темы и связки из нескольких предлогов и союзов.
+            "pair": issue("Площадки разом снижают комиссию", "Торг идет не на маркетплейсах, а в мессенджерах",
+                          "Продавцы торгуют и не на маркетплейсах, и не в мессенджерах", "Комиссия растет не для перекупщиков",
+                          "Продавцы уходят с маркетплейсов в мессенджеры"),
+        }
+        pages = {f"{name}.html": render.page(render.check(data)) for name, data in cases.items()}
+        rows = chromium.measure(chromium.HEAD_PROBE, HEAD_WIDTHS, pages)
+        self.assertEqual(len(rows), len(pages) * len(HEAD_WIDTHS))
+        self.assertEqual(chromium.heading_problems(rows, render), [])
+        at = {(row["page"], row["width"]): row["heads"] for row in rows}
+        # Страница примера: длинных кусков нет, кегль прежний - 36 px у темы и 28 px у заголовка сигнала.
+        for head in at["example.html", 320]:
+            self.assertEqual((head["w"], head["font"]), (0, {"h1": 36, "h2": 28, "h3": 20}[head["tag"]]))
+        # Тема из постановки: на экране 320 px кегль 26,42 px и три строки, с экрана 422 px кегль прежний.
+        theme = {width: at["chain.html", width][0] for width in (320, 360, 390, 421, 422, 430)}
+        self.assertEqual([theme[width]["font"] for width in (320, 360, 390, 421, 422, 430)], [26.42, 30.19, 33.02, 35.94, 36, 36])
+        self.assertEqual((theme[320]["lines"], theme[320]["blocks"]), (3, [1, 1]))
+        # Слово из 24 букв в заголовке сигнала: до экрана 339 px кегль наименьший, 22 px, и слово перенесено внутри
+        # своего блока. С экрана 340 px оно входит в строку целиком, с экрана 350 px кегль растет.
+        long = {width: at["word.html", width][1] for width in (320, 339, 340, 349, 350)}
+        self.assertEqual([(long[width]["font"], long[width]["blocks"]) for width in (320, 339, 340, 349, 350)],
+                         [(22, [2]), (22, [2]), (22, [1]), (22, [1]), (22.03, [1])])
+        self.assertEqual(long[320]["syllables"] + long[320]["letters"], 1)
+        # Заголовок карточки сводной таблицы кегль не меняет: слово длиннее строки карточки делится по буквам
+        # и за карточку не выходит.
+        card = next(head for head in at["word.html", 320] if head["tag"] == "h3" and head["text"].startswith("Клиентоориентированность"))
+        self.assertEqual((card["font"], card["letters"]), (20, 1))
+        self.assertLessEqual(card["over"], 0.5)
 
     def test_page_keeps_sections_for_links(self):
         page = render.page(render.check(EXAMPLE))

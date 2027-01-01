@@ -312,10 +312,44 @@ BASE_CSS = (
     ".wrap{max-width:1180px;margin:0 auto;padding:0 24px}"
     ".label{margin:0;font-size:12px;line-height:18px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#E4A9CE}"
 )
+# Заголовок на узком экране. Решение Виктории от 01.01.2027: тема выпуска и заголовок сигнала на телефоне набраны
+# кеглем, при котором самое длинное слово и самая длинная связка заголовка входят в строку целиком. До этого тема
+# "Мультиплощадочные продавцы переходят на ИИ-консультантов" делала страницу шире экрана на 68 px при ширине 320 px:
+# слово из 17 букв кеглем 36 px занимает 366 px, а связка предлога со словом через дефис не переносится вовсе.
+#   Кусок заголовка - текст, внутри которого строка не переносится: слово, предлог со словом, число со словом,
+#     два последних слова, слово с коротким началом через дефис ("ИИ-консультантов").
+#   Сборщик считает ширину каждого куска по таблице ширин знаков Manrope (GLYPH). Если кусок не входит в строку
+#     экрана 320 px, его ширина в долях кегля идет на страницу в переменной --w заголовка, и браузер берет кегль
+#     (ширина экрана - поля страницы) / --w. Меньше 26 px у темы и 22 px у заголовка сигнала кегль не становится.
+#     У каждого заголовка кегль свой: он зависит от самого длинного куска этого заголовка.
+#   Кусок, который не входит в строку и наименьшим кеглем, стоит отдельным блоком (.hold) и переносится внутри него:
+#     связка - по пробелу и дефису, слово - по слогам (.syl), словарь переносов дает браузер. Где словаря нет, слово
+#     делится по буквам. Блок, который перенесся, занимает строку целиком: текст после него идет с новой строки.
+#   Заголовок, все куски которого входят в строку, собран как раньше: разметка и кегль те же.
+PHONE_SCREEN, PHONE_PAD = 320, 20            # самый узкий телефон и поле страницы с каждой стороны на экране до 639 px
+PHONE_COLUMN = PHONE_SCREEN - 2 * PHONE_PAD  # строка заголовка на таком телефоне, 280 px
+HEAD_FONT = {1: 36, 2: 28}                   # кегль заголовка на телефоне: тема выпуска (h1), заголовок сигнала (h2)
+HEAD_FLOOR = {1: 26, 2: 22}                  # наименьший кегль
+# Запас к ширине куска, 3%. Ширина по таблице - сумма ширин знаков. Замер 01.01.2027 в Chromium на 1402 словах
+# и связках от 10 знаков: на экране они уже этой суммы на 0-4,5%, потому что шрифт сдвигает соседние знаки.
+# Раздвигает он редкие пары прописных ("ТТ", "ГТ", "АА"), не больше чем на 0,06 кегля на пару: их закрывает запас.
+FIT_MARGIN = 1.03
+
+
+def _head_size(level: int, wide: str) -> str:
+    """Кегль заголовка в стилях страницы: как на широком экране (wide), но не крупнее, чем входит самый длинный кусок."""
+    return f"min({wide},max({HEAD_FLOOR[level]}px,calc((100vw - {2 * PHONE_PAD}px)/var(--w,1))))"
+
+
 CSS = BASE_CSS + (
     # Первый экран: тема, суть, карта выпуска.
     ".intro{padding:56px 0 40px}"
-    "h1{margin:16px 0 0;max-width:20ch;font-size:clamp(36px,5.6vw,68px);line-height:1.04;font-weight:400}"
+    # Строка темы - до 20 знаков "0", это 12,2 кегля. Если самый длинный кусок шире, строка темы равна ему:
+    # на широком экране такой кусок стоит в строке целиком.
+    "h1{margin:16px 0 0;max-width:max(20ch,calc(var(--w,0)*1em));font-size:" + _head_size(1, f"clamp({HEAD_FONT[1]}px,5.6vw,68px)")
+    + ";line-height:1.04;font-weight:400}"
+    # Страховка: слово длиннее строки делится по буквам и не делает страницу шире экрана.
+    "h1,h2,h3{overflow-wrap:break-word}.hold{display:inline-block;max-width:100%}.syl{-webkit-hyphens:auto;hyphens:auto}"
     ".intro h1+.label{margin-top:40px}"
     ".essence{margin:10px 0 0;max-width:42ch;font-size:clamp(21px,2.4vw,28px);line-height:1.35}"
     ".intro p:not(.label):not(.essence){max-width:62ch}"
@@ -351,7 +385,7 @@ CSS = BASE_CSS + (
     ".read{max-width:68ch;min-width:0}"
     ".part{scroll-margin-top:84px;padding:0 0 48px;margin:0 0 48px;border-bottom:1px solid " + RULE + "}"
     ".read>.part:last-child{border-bottom:0;margin-bottom:0}"
-    "h2{margin:12px 0 0;font-size:clamp(28px,3.4vw,40px);line-height:1.1;font-weight:400}"
+    "h2{margin:12px 0 0;font-size:" + _head_size(2, f"clamp({HEAD_FONT[2]}px,3.4vw,40px)") + ";line-height:1.1;font-weight:400}"
     "h3.label{margin:36px 0 0}h3.label+p{margin-top:10px}"
     ".thesis{font-size:20px;line-height:1.55}"
     ".figure{scroll-margin-top:84px;margin-top:32px;background:#E4A9CE;color:#131417;padding:24px}.figure .label{color:#131417}"
@@ -365,7 +399,9 @@ CSS = BASE_CSS + (
     "ul,ol{margin:12px 0 0;padding-left:22px}li{margin-top:12px}li::marker{color:#E4A9CE}.src li{margin-top:8px;font-size:16px;line-height:24px}"
     "footer{border-top:1px solid " + RULE + ";padding:24px 0 56px;font-size:14px;line-height:20px}footer p{margin:0}footer strong{font-weight:700}"
     "button{margin-top:20px;font:inherit;font-size:14px;line-height:20px;font-weight:700;background:none;border:1px solid #E4A9CE;color:#E4A9CE;padding:10px 18px;cursor:pointer}"
-    "@media (max-width:639px){body{font-size:16px}.top-in,.wrap{padding-left:20px;padding-right:20px}.top-in{font-size:13px}.intro{padding:40px 0 32px}"
+    "@media (max-width:639px){body{font-size:16px}"
+    f".top-in,.wrap{{padding-left:{PHONE_PAD}px;padding-right:{PHONE_PAD}px}}"
+    ".top-in{font-size:13px}.intro{padding:40px 0 32px}"
     ".thesis{font-size:18px}.figure,.panel,.row{padding:20px}.figure .value{font-size:44px}.ask p:not(.label){font-size:18px}"
     "dl{grid-template-columns:1fr;gap:4px}dt{padding-top:12px}}"
     "@media print{.progress,.toc,.bento,button{display:none}.top{position:static}body{background:#fff;color:#000}"
@@ -393,6 +429,7 @@ NUMBER_WORD = re.compile(r"(\d+)\s+(?=[а-яА-Яa-zA-Z])")
 MONTH_YEAR = re.compile(r"((?:январ|феврал|март|апрел|ма|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]{1,2})\s+(?=\d{4}\b)")
 DASH = re.compile(r"(?<!\S)(\S*)\s+-(?=\s)")  # дефис без пробелов ("14-20 декабря", "ИИ-агент") и минус перед числом - не тире
 SHORT_COMPOUND = re.compile(r"(?<![\w-])([^\W\d_]{1,3}-[^\W\d_]{2,})(?![\w-])")
+NOWRAP = '<span style="white-space:nowrap;">'  # так типограф открывает слово, которому запрещен перенос по дефису
 LAST_WORDS = re.compile(r"(\S+)\s+(\S+)$")
 # Сколько знаков может быть в связке, которую типограф собирает сам. Связка длиннее не помещается в строку
 # на телефоне шириной 320 px, и письмо или страница становятся шире экрана. Замер 22.12.2026 в Chromium
@@ -454,8 +491,122 @@ def _typo(text: str, *, tail: bool = False, dash: int = CHAIN_LIMIT, lead: int =
 
     def whole(found: re.Match) -> str:
         word = found.group(1)  # в слове только буквы и дефис: длина в разметке равна длине на экране
-        return f'<span style="white-space:nowrap;">{word}</span>' if not compound or len(word) <= compound else word
+        return f"{NOWRAP}{word}</span>" if not compound or len(word) <= compound else word
     return SHORT_COMPOUND.sub(whole, out)
+
+
+# ---------- заголовок на узком экране ----------
+# Правило и его причина записаны над стилями страницы, у PHONE_SCREEN.
+# Ширина знака Manrope 400 в единицах шрифта, в кегле их 2000. Замер 01.01.2027 в Chromium: знак набран один кеглем
+# 2000 px шрифтом страницы. Знака, которого нет в таблице, в шрифте страницы нет: его ширина принята равной кеглю.
+# Таблицу сверяет со шрифтом тест test_glyph_table_matches_the_page_font_in_chromium: при смене шрифта он покажет,
+# какие ширины изменились.
+GLYPH_EM = 2000
+GLYPH = {
+    " ": 400, "!": 627, "\"": 784, "#": 1841, "$": 1178, "%": 1803, "&": 1303, "'": 427, "(": 852, ")": 852, "*": 873, "+": 1153, ",": 531, "-": 840,
+    ".": 507, "/": 775, "0": 1220, "1": 780, "2": 1140, "3": 1106, "4": 1179, "5": 1155, "6": 1241, "7": 1004, "8": 1161, "9": 1241, ":": 598,
+    ";": 611, "<": 1229, "=": 1500, ">": 1229, "?": 1047, "@": 1807, "A": 1267, "B": 1226, "C": 1431, "D": 1343, "E": 1140, "F": 1007, "G": 1410,
+    "H": 1369, "I": 467, "J": 927, "K": 1187, "L": 1021, "M": 1681, "N": 1369, "O": 1447, "P": 1208, "Q": 1447, "R": 1261, "S": 1233, "T": 1193,
+    "U": 1404, "V": 1207, "W": 1871, "X": 1212, "Y": 1112, "Z": 1228, "[": 814, "\\": 775, "]": 814, "^": 1339, "_": 1320, "`": 979, "a": 1111,
+    "b": 1184, "c": 1107, "d": 1185, "e": 1169, "f": 709, "g": 1184, "h": 1188, "i": 467, "j": 501, "k": 992, "l": 467, "m": 1696, "n": 1188,
+    "o": 1183, "p": 1184, "q": 1185, "r": 721, "s": 1050, "t": 801, "u": 1188, "v": 1016, "w": 1535, "x": 1054, "y": 1055, "z": 1059, "{": 839,
+    "|": 507, "}": 839, "~": 1324, "\u00a0": 400, "¡": 627, "¢": 1107, "£": 1142, "¤": 1283, "¥": 1112, "¦": 507, "§": 1050, "¨": 1021, "©": 1607,
+    "ª": 630, "«": 1071, "¬": 1200, "®": 1250, "¯": 981, "°": 900, "±": 1200, "²": 800, "³": 779, "´": 979, "µ": 1207, "¶": 1269, "·": 453, "¸": 794,
+    "¹": 642, "º": 690, "»": 1071, "¼": 1947, "½": 1868, "¾": 1959, "¿": 1047, "À": 1267, "Á": 1267, "Â": 1267, "Ã": 1267, "Ä": 1267, "Å": 1267,
+    "Æ": 1837, "Ç": 1431, "È": 1140, "É": 1140, "Ê": 1140, "Ë": 1140, "Ì": 467, "Í": 467, "Î": 467, "Ï": 467, "Ð": 1331, "Ñ": 1369, "Ò": 1447,
+    "Ó": 1447, "Ô": 1447, "Õ": 1447, "Ö": 1447, "×": 975, "Ø": 1447, "Ù": 1404, "Ú": 1404, "Û": 1404, "Ü": 1404, "Ý": 1112, "Þ": 1189, "ß": 1197,
+    "à": 1111, "á": 1111, "â": 1111, "ã": 1111, "ä": 1111, "å": 1111, "æ": 1884, "ç": 1107, "è": 1169, "é": 1169, "ê": 1169, "ë": 1169, "ì": 467,
+    "í": 467, "î": 467, "ï": 467, "ð": 1165, "ñ": 1188, "ò": 1183, "ó": 1183, "ô": 1183, "õ": 1183, "ö": 1183, "÷": 1080, "ø": 1183, "ù": 1188,
+    "ú": 1188, "û": 1188, "ü": 1188, "ý": 1055, "þ": 1184, "ÿ": 1055, "ı": 467, "Œ": 2239, "œ": 2038, "Ѐ": 1140, "Ё": 1140, "Ђ": 1292, "Ѓ": 1060,
+    "Є": 1433, "Ѕ": 1233, "І": 467, "Ї": 467, "Ј": 927, "Љ": 2179, "Њ": 2117, "Ћ": 1293, "Ќ": 1187, "Ѝ": 1369, "Ў": 1246, "Џ": 1467, "А": 1267,
+    "Б": 1208, "В": 1226, "Г": 1060, "Д": 1475, "Е": 1140, "Ж": 1781, "З": 1193, "И": 1369, "Й": 1369, "К": 1187, "Л": 1399, "М": 1681, "Н": 1369,
+    "О": 1447, "П": 1383, "Р": 1208, "С": 1431, "Т": 1193, "У": 1246, "Ф": 1421, "Х": 1212, "Ц": 1433, "Ч": 1293, "Ш": 1813, "Щ": 1846, "Ъ": 1236,
+    "Ы": 1575, "Ь": 1227, "Э": 1406, "Ю": 1835, "Я": 1261, "а": 1111, "б": 1166, "в": 1071, "г": 930, "д": 1197, "е": 1169, "ж": 1397, "з": 1013,
+    "и": 1138, "й": 1138, "к": 992, "л": 1151, "м": 1383, "н": 1182, "о": 1183, "п": 1138, "р": 1184, "с": 1107, "т": 1013, "у": 1055, "ф": 1440,
+    "х": 1054, "ц": 1235, "ч": 1088, "ш": 1517, "щ": 1538, "ъ": 1117, "ы": 1340, "ь": 1069, "э": 1108, "ю": 1582, "я": 1105, "ѐ": 1169, "ё": 1169,
+    "ђ": 1188, "ѓ": 930, "є": 1108, "ѕ": 1050, "і": 467, "ї": 467, "ј": 501, "љ": 1675, "њ": 1609, "ћ": 1188, "ќ": 992, "ѝ": 1138, "ў": 1055,
+    "џ": 1138, "Ґ": 1080, "ґ": 930, "–": 1080, "—": 1560, "‘": 443, "’": 443, "‚": 531, "“": 745, "”": 745, "„": 745, "•": 1307, "…": 1264, "‹": 1229,
+    "›": 1229, "€": 1297, "№": 2213, "™": 1789, "↑": 1419, "↓": 1419, "−": 1080,
+}
+HEAD_ATOM = re.compile(re.escape(NOWRAP) + r"([^<]*)</span>|([ \t\r\n\f]+)|([^ \t\r\n\f<]+|<)")
+HYPHEN_BREAK = re.compile(r"(?<=[^\W\d_]-)(?=[^\W\d_])")  # дефис между буквами: после него строка может перенестись
+
+
+def _em(text: str) -> float:
+    """Ширина строки в долях кегля: сумма ширин ее знаков."""
+    return sum(GLYPH.get(ch, GLYPH_EM) for ch in text) / GLYPH_EM
+
+
+def _too_wide(piece: str, level: int) -> bool:
+    """Кусок заголовка не входит в строку телефона: piece - экранированный текст без тегов."""
+    return _em(html.unescape(piece)) * FIT_MARGIN * HEAD_FONT[level] > PHONE_COLUMN
+
+
+def _loosen(chain: str) -> str:
+    """Связка, которой можно переноситься: пробелы в ней обычные.
+
+    Неразрывным остается пробел между разрядами числа и перед тире: строка с тире не начинается."""
+    words = chain.split(NBSP)
+    out = words[0]
+    for before, word in zip(words, words[1:]):
+        digits = re.search(r"\d$", before) and re.match(r"\d{3}(?!\d)", word)
+        out += (NBSP if digits or word.startswith("-") else " ") + word
+    return out
+
+
+def _fit(markup: str, level: int) -> tuple[str, float]:
+    """Заголовок, собранный типографом, по кускам: кусок шире строки телефона становится блоком.
+
+    Возвращает разметку и ширину самого длинного такого куска в долях кегля. Если все куски входят в строку,
+    разметка та же, ширина - 0. Куски разделяет пробел и дефис между буквами вне слова, которому запрещен перенос."""
+    out: list[str] = []
+    piece: list[tuple[str, bool]] = []  # части куска: текст и знак, что это слово с запретом переноса по дефису
+    widest = 0.0
+
+    def block(text: str) -> str:
+        return f'<span class="hold syl">{text}</span>' if _too_wide(text, level) else text
+
+    def close() -> None:
+        nonlocal widest
+        if not piece:
+            return
+        text = "".join(part for part, _ in piece)
+        if not _too_wide(text, level):
+            out.append("".join(f"{NOWRAP}{part}</span>" if whole else part for part, whole in piece))
+        else:
+            widest = max(widest, _em(html.unescape(text)))
+            if NBSP in text or any(whole for _, whole in piece):
+                # Связка: в блоке она переносится по пробелу и дефису, а слово шире строки - по слогам.
+                words = ("".join(block(part) for part in HYPHEN_BREAK.split(word)) for word in _loosen(text).split(" "))
+                out.append(f'<span class="hold">{" ".join(words)}</span>')
+            else:
+                out.append(block(text))
+        piece.clear()
+
+    for found in HEAD_ATOM.finditer(markup):
+        whole, gap, run = found.groups()
+        if gap is not None:
+            close()
+            out.append(gap)
+        elif whole is not None:
+            piece.append((whole, True))
+        else:
+            first, *rest = HYPHEN_BREAK.split(run)
+            piece.append((first, False))
+            for part in rest:
+                close()
+                piece.append((part, False))
+    close()
+    return "".join(out), widest
+
+
+def _heading(level: int, text: str, **how: int | bool) -> str:
+    """Заголовок страницы: level 1 - тема выпуска, 2 - заголовок сигнала. how - настройки типографа (_typo).
+
+    Заголовок с куском шире строки телефона несет ширину этого куска в переменной --w: по ней браузер берет кегль."""
+    markup, widest = _fit(_typo(text, **how), level)
+    width = f' style="--w:{widest * FIT_MARGIN:.2f}"' if widest else ""
+    return f"<h{level}{width}>{markup}</h{level}>"
 
 
 def _rich(text: str, link_style: str = "") -> str:
@@ -618,7 +769,7 @@ def page(issue: dict[str, Any]) -> str:
     number = issue["edition"][len(issue["name"]) + 2:]  # "Выпуск 6" или пусто
     period = f"{_short_period(issue['start'], issue['end'])} {issue['end'].year}"
     intro = ('<div class="intro">' + label(" · ".join(x for x in (number, period) if x))
-             + f'<h1>{_typo(issue["subject"], tail=True, dash=H1_DASH_LIMIT)}</h1>{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
+             + f'{_heading(1, issue["subject"], tail=True, dash=H1_DASH_LIMIT)}{label(L["summary"])}<p class="essence">{_rich(summary[0])}</p>'
              + "".join(f"<p>{_rich(part)}</p>" for part in summary[1:]) + "</div>")
 
     def tile(anchor: str, kind: str, inner: str) -> str:
@@ -646,7 +797,7 @@ def page(issue: dict[str, Any]) -> str:
     if f:
         figure = (f'<div class="figure" id="figure">{label(L["figure"])}<p class="value">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</p>'
                   f'<p class="caption">{_typo(f["caption"])}</p>' + (_p(f["note"]) if f["note"] else "") + "</div>")
-    main = (f'<section class="part" id="main">{label("01 · " + L["main"])}{tags(m["badge"])}<h2>{_typo(m["title"], tail=True)}</h2>'
+    main = (f'<section class="part" id="main">{label("01 · " + L["main"])}{tags(m["badge"])}{_heading(2, m["title"], tail=True)}'
             f'{label(L["what"], "h3")}{lead(m["what"])}{figure}{label(L["why"], "h3")}{_p(m["why"])}'
             f'<div class="panel" id="idea">{label(L["product"])}{_p(m["product"])}</div>{ask(m["question"])}{sources(m["sources"])}</section>')
 
@@ -658,7 +809,7 @@ def page(issue: dict[str, Any]) -> str:
                          for key, name in (("contour", "col_contour"), ("feature", "col_feature")) if s[key])
         question = s["question"] or (rows[n - 1]["question"] if rows else "")
         kick = f"{n:02d} · {s['short']}" if s["short"] else f"{n:02d}"
-        return (f'<section class="part" id="signal-{n}">{label(kick)}{tags(s["badge"])}<h2>{_typo(s["title"], tail=True)}</h2>{lead(s["text"])}'
+        return (f'<section class="part" id="signal-{n}">{label(kick)}{tags(s["badge"])}{_heading(2, s["title"], tail=True)}{lead(s["text"])}'
                 + (f"<p>{extra}</p>" if extra else "") + ask(question) + sources(s["sources"]) + "</section>")
 
     noise = "".join(f"<li>{_rich(x['text'])}</li>" if "text" in x

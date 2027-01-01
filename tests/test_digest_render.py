@@ -27,9 +27,12 @@ def load(name: str, path: Path):
 
 render = load("digest_render", ROOT / "digest" / "render.py")
 gateway = load("digest_gateway_for_render", ROOT / "deploy" / "digest_gateway.py")
+chromium = load("chromium_probe_for_digest", ROOT / "tests" / "chromium.py")
 EXAMPLE = json.loads((ROOT / "digest" / "example-issue.json").read_text(encoding="utf-8"))
 URL = "https://nowater.tech/digest/7"
 UNSUBSCRIBE = "https://nowater.tech/digest/otpiska"
+# Заголовки замеряются на каждой ширине телефона и на нескольких экранах шире.
+HEAD_WIDTHS = [*range(320, 431), 480, 600, 639, 640, 768, 959, 960, 1024, 1180, 1440]
 CARD_KEYS = ("service", "plan", "short", "title", "what", "where", "how", "prompt", "limit", "source_kind")
 
 
@@ -102,12 +105,67 @@ class DigestRenderTest(unittest.TestCase):
         issue["main"]["title"] = "Заголовок <script>alert(1)</script> & знак"
         markup = render.page(render.check(issue))
         self.assertNotIn("<script>alert", markup)
-        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; знак", markup)
+        # Кусок без пробелов из 25 знаков шире строки телефона: в заголовке он стоит блоком, экранирование то же.
+        self.assertIn('<span class="hold syl">&lt;script&gt;alert(1)&lt;/script&gt;</span> &amp; знак</h2>', markup)
+        self.assertIn("Заголовок <script>alert(1)</script> & знак", visible(markup))
         self.assertIn('<meta name="robots" content="noindex, nofollow">', markup)
         self.assertIn('href="https://nowater.tech/digest"', markup)
         branded = render.R.brand(markup, URL)
         self.assertIn("NOWATER:BRAND:BEGIN", branded)
         self.assertIn(f'<meta property="og:url" content="{URL}">', branded)
+
+    def test_long_piece_of_a_heading_sets_its_font_size(self):
+        # Стили заголовков страница берет у страницы AI-радара. Решение Виктории от 01.01.2027 для той страницы
+        # действует и здесь: тема выпуска и заголовок главной возможности на телефоне набраны кеглем, при котором
+        # самое длинное слово и самая длинная связка входят в строку целиком. Правило - radar/render.py, _heading.
+        issue = copy.deepcopy(EXAMPLE)
+        issue["subject"] = "Мультиплощадочные продавцы переходят на ИИ-консультантов"
+        issue["main"]["title"] = "Клиентоориентированность сервисов растет с ИИ-консультантами"
+        markup = render.page(render.check(issue))
+        self.assertIn('<h1 style="--w:10.60"><span class="hold syl">Мультиплощадочные</span> продавцы переходят '
+                      '<span class="hold">на ИИ-консультантов</span></h1>', markup)
+        self.assertIn('<h2 style="--w:14.07"><span class="hold syl">Клиентоориентированность</span> сервисов растет '
+                      '<span class="hold">с ИИ-консультантами</span></h2>', markup)
+        for text in (issue["subject"], issue["main"]["title"]):
+            self.assertIn(text, visible(markup).replace("\u00a0", " "))
+        css = markup[markup.index("<style>"):markup.index("</style>")]
+        self.assertIn("font-size:min(clamp(36px,5.6vw,68px),max(26px,calc((100vw - 40px)/var(--w,1))))", css)
+        self.assertIn("font-size:min(clamp(28px,3.4vw,40px),max(22px,calc((100vw - 40px)/var(--w,1))))", css)
+        self.assertIn(".hold{display:inline-block;max-width:100%}", css)
+        # Заголовок без длинных слов и связок собран как раньше.
+        example = render.page(render.check(EXAMPLE))
+        self.assertIn("<h1>Пример темы выпуска о&nbsp;главной возможности</h1>", example)
+        self.assertIn("<h2>Пример заголовка-действия главной возможности</h2>", example)
+        # В письме этих блоков нет: макет письма не меняется.
+        for body in (example[example.index("<body"):], render.mail(render.check(issue))["html"]):
+            self.assertNotIn("--w", body)
+            self.assertNotIn('class="hold', body)
+
+    def test_headings_fit_the_phone_screen_in_chromium(self):
+        # Замер готовой страницы на каждой ширине экрана от 320 до 430 px и на нескольких экранах шире: страница
+        # не шире экрана, строка заголовка не выходит за колонку, кегль равен расчету. До правки страница с этими
+        # темами была шире экрана 320 px: с темой из постановки от 01.01.2027 - на 81 px.
+        def issue(subject: str, title: str) -> dict:
+            out = copy.deepcopy(EXAMPLE)
+            out["subject"], out["main"]["title"] = subject, title
+            return out
+
+        cases = {
+            "example": EXAMPLE,
+            "chain": issue("Мультиплощадочные продавцы переходят на ИИ-консультантов", "Клиентоориентированность сервисов растет с ИИ-консультантами"),
+            "word": issue("Высококвалифицированными продавцами управляет ИИ", "Частнопредпринимательская торговля уходит с площадок"),
+            "pair": issue("Торг идет не на маркетплейсах, а в мессенджерах", "Площадки закрыли 10 000 мультиаккаунтов за неделю"),
+        }
+        pages = {f"{name}.html": render.page(render.check(data)) for name, data in cases.items()}
+        rows = chromium.measure(chromium.HEAD_PROBE, HEAD_WIDTHS, pages)
+        self.assertEqual(len(rows), len(pages) * len(HEAD_WIDTHS))
+        self.assertEqual(chromium.heading_problems(rows, render.R), [])
+        at = {(row["page"], row["width"]): row["heads"] for row in rows}
+        # Страница примера: длинных кусков нет, кегль прежний - 36 px у темы и 28 px у заголовка главной возможности.
+        self.assertEqual([(head["tag"], head["w"], head["font"]) for head in at["example.html", 320][:2]], [("h1", 0, 36), ("h2", 0, 28)])
+        # Тема из постановки: на экране 320 px кегль 26,42 px и три строки, с экрана 422 px кегль прежний.
+        self.assertEqual([at["chain.html", width][0]["font"] for width in (320, 421, 422)], [26.42, 35.94, 36])
+        self.assertEqual((at["chain.html", 320][0]["lines"], at["chain.html", 320][0]["blocks"]), (3, [1, 1]))
 
     def test_page_without_optional_parts_keeps_the_russian_section(self):
         issue = copy.deepcopy(EXAMPLE)
