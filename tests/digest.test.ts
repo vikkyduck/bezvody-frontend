@@ -852,6 +852,17 @@ test("an old mixed list is split: requests leave the base, the day count stays",
     [["waiting@example.com", OTHER]],
   );
   assert.deepEqual(asked(dir).day, { date: "2027-01-09", letters: 7 });
+  // Копия за день деления - прежний файл без заявки: заявка живет 7 дней, копия - 14.
+  const [copy] = readdirSync(join(dir, "backup"));
+  const kept = readFileSync(join(dir, "backup", copy!), "utf8");
+  assert.deepEqual(
+    (JSON.parse(kept) as { items: { email: string; key: string }[] }).items.map((item) => [
+      item.email,
+      item.key,
+    ]),
+    [["reader@example.com", KEY]],
+  );
+  assert.ok(!kept.includes("waiting@example.com") && !kept.includes(OTHER));
   // Ссылка из письма, которое ушло до деления, подтверждает адрес как раньше.
   assert.deepEqual(await site.confirmRequest(OTHER, NOON + 2 * HOUR), { ok: true });
   assert.deepEqual(

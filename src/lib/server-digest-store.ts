@@ -96,6 +96,7 @@ function parsed(text: string | null, name: string): Partial<Store> {
  * До 01.01.2027 заявки лежали в одном файле с подписчиками. Такой файл делится при первом
  * же чтении: сначала заявки переходят в свой файл, потом уходят из базы. Обрыв между двумя
  * записями ничего не теряет: адрес остается в обоих файлах, и деление повторяется.
+ * Копией за этот день становится прежний файл без заявок: заявка живет 7 дней, копия - 14.
  */
 async function read(now: number): Promise<Loaded> {
   const base = await textOf(baseFile());
@@ -107,7 +108,8 @@ async function read(now: number): Promise<Loaded> {
     old.day !== undefined || (old.items ?? []).some((item) => item.status !== "confirmed");
   if (!mixed) return { store, base, waiting };
   await put(waitingFile(), waitingText(store), 0o600);
-  await putBase(store, now);
+  const confirmed = (old.items ?? []).filter((item) => item.status === "confirmed");
+  await putBase(store, now, JSON.stringify({ version: 1, items: confirmed }, null, 1));
   return { store, base: baseText(store), waiting: waitingText(store) };
 }
 
@@ -133,15 +135,21 @@ async function put(file: string, text: string, mode: number): Promise<void> {
   await rename(tmp, file);
 }
 
-async function putBase(store: Store, now: number): Promise<void> {
-  const { copyFile, mkdir } = await import("node:fs/promises");
+/**
+ * before - текст для копии, когда прежний файл нельзя копировать как есть: при делении общего
+ * файла в нем лежат и заявки.
+ */
+async function putBase(store: Store, now: number, before?: string): Promise<void> {
+  const { copyFile, mkdir, writeFile } = await import("node:fs/promises");
   // Раз в сутки перед первой записью - копия вчерашней базы. Другой копии у нее нет:
   // deploy/backup.sh архивирует только BV_DATA_DIR. Заявки в копии не попадают.
   const backups = `${dir()}/backup`;
   const copy = `${backups}/subscribers-${moscowDay(now)}.json`;
   try {
     await mkdir(backups, { recursive: true, mode: 0o750 });
-    await copyFile(baseFile(), copy, (await import("node:fs")).constants.COPYFILE_EXCL);
+    if (before === undefined)
+      await copyFile(baseFile(), copy, (await import("node:fs")).constants.COPYFILE_EXCL);
+    else await writeFile(copy, before, { encoding: "utf8", mode: 0o640, flag: "wx" });
   } catch {
     /* копия за сегодня уже есть или базы еще нет */
   }
