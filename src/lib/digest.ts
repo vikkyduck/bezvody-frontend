@@ -2,9 +2,12 @@
  * "Дайджест ИИ": правила подписки. Без node-модулей: файл читают и страницы, и сервер.
  *
  * Список подписчиков ведет сайт, письма отправляет шлюз nowater-digest
- * (deploy/digest_gateway.py). Шлюз читает тот же файл, поэтому форма записи -
+ * (deploy/digest_gateway.py). Шлюз читает файл базы, поэтому форма записи -
  * адрес, статус, ключ, время подтверждения - меняется только вместе с ним.
- * Порядок работы - digest/README.md.
+ *
+ * В базе рассылки лежат только адреса, которые человек сам подтвердил по ссылке из письма:
+ * решение Виктории от 01.01.2027. Заявка ждет подтверждения в отдельном файле и в базу
+ * не попадает. Порядок работы - digest/README.md.
  */
 
 export const DIGEST_NAME = "Дайджест ИИ";
@@ -24,7 +27,7 @@ export const PENDING_DAYS = 7;
 export const MAX_LETTERS = 3;
 /** Часов между письмами подтверждения на один адрес. */
 export const LETTER_GAP_HOURS = 24;
-/** Писем подтверждения за сутки на всех: столько же держит шлюз. Ящик общий с AI-радаром. */
+/** Писем подтверждения за сутки на всех: столько же держит шлюз. Лимит бережет ящик отправителя. */
 export const LETTERS_PER_DAY = 40;
 /** Запросов в час с одного адреса сети. */
 export const REQUESTS_PER_HOUR = 5;
@@ -54,6 +57,31 @@ export type Store = {
 };
 
 export const emptyStore = (): Store => ({ version: 1, items: [], day: { date: "", letters: 0 } });
+
+/** База рассылки: только подтвержденные адреса. В файл, который читает шлюз, попадает только она. */
+export const baseOf = (store: Store): Subscriber[] =>
+  store.items.filter((item) => item.status === "confirmed");
+
+/** Заявки: адреса, которые ждут подтверждения. Лежат в своем файле не дольше PENDING_DAYS дней. */
+export const waitingOf = (store: Store): Subscriber[] =>
+  store.items.filter((item) => item.status !== "confirmed");
+
+/**
+ * Список в памяти из двух файлов: базы и заявок. Запись из файла заявок подписчиком не
+ * считается, что бы в ней ни стояло. Адрес, который есть в обоих файлах, берется из базы:
+ * так бывает, если запись оборвалась между двумя файлами.
+ */
+export function joinStore(
+  base: Subscriber[],
+  waiting: Subscriber[],
+  day: Store["day"] = { date: "", letters: 0 },
+): Store {
+  const known = new Set(base.map((item) => item.email));
+  const rest = waiting
+    .filter((item) => !known.has(item.email))
+    .map((item) => (item.status === "pending" ? item : { ...item, status: "pending" as const }));
+  return { version: 1, items: [...base, ...rest], day };
+}
 
 // То же правило, что в deploy/digest_gateway.py: адрес, который принял сайт, примет и шлюз.
 // Только латиница: до знака @ буквы, цифры и знаки _ % + -, точка стоит только между ними.

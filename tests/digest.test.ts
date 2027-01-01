@@ -23,15 +23,18 @@ import {
   PENDING_DAYS,
   REQUESTS_PER_HOUR,
   addressHint,
+  baseOf,
   cleanEmail,
   confirm,
   emptyStore,
+  joinStore,
   looksLikeKey,
   moscowDay,
   rows,
   subscribe,
   tidy,
   unsubscribe,
+  waitingOf,
   type Store,
 } from "../src/lib/digest";
 import * as site from "../src/lib/server-digest-store";
@@ -49,8 +52,18 @@ function folder(): string {
   return dir;
 }
 
+/** База рассылки: ее читает шлюз, в ней только подтвержденные адреса. */
 const stored = (dir: string): Store =>
   JSON.parse(readFileSync(join(dir, "subscribers.json"), "utf8")) as Store;
+/** Заявки, которые ждут подтверждения: свой файл, в базу они не входят. */
+const asked = (dir: string): Store =>
+  JSON.parse(readFileSync(join(dir, "pending.json"), "utf8")) as Store;
+/** Личный ключ адреса: он стоит в ссылках из писем. */
+const keyOf = (dir: string, email: string): string =>
+  [
+    ...(existsSync(join(dir, "subscribers.json")) ? stored(dir).items : []),
+    ...(existsSync(join(dir, "pending.json")) ? asked(dir).items : []),
+  ].find((item) => item.email === email)!.key;
 const queued = (dir: string): { to: string; key: string }[] =>
   readdirSync(join(dir, "outbox"))
     .filter((name) => name.endsWith(".json"))
@@ -220,7 +233,7 @@ test("confirmation is repeatable, unsubscribe deletes the record", () => {
   assert.equal(unsubscribe(second.store, { email: "reader@example.com" }).store.items.length, 0);
 });
 
-test("form request writes the list for the gateway and queues one letter", async () => {
+test("form request queues one letter and the address stays out of the base until confirmed", async () => {
   const dir = folder();
   assert.deepEqual(
     await site.subscribeRequest(
@@ -230,12 +243,15 @@ test("form request writes the list for the gateway and queues one letter", async
     ),
     { ok: true },
   );
-  const [item] = stored(dir).items;
+  // Заявка лежит в своем файле. Базы рассылки еще нет: в нее попадают только подтвержденные адреса.
+  const [item] = asked(dir).items;
   assert.equal(item!.email, "reader@example.com");
+  assert.equal(item!.status, "pending");
   assert.ok(looksLikeKey(item!.key));
   assert.deepEqual(queued(dir), [{ to: "reader@example.com", key: item!.key }]);
-  // Список закрыт для посторонних: читать его может только владелец и группа шлюза.
-  assert.equal(statSync(join(dir, "subscribers.json")).mode & 0o007, 0);
+  assert.ok(!existsSync(join(dir, "subscribers.json")));
+  // Заявки читает только сайт: шлюзу и посторонним файл закрыт.
+  assert.equal(statSync(join(dir, "pending.json")).mode & 0o077, 0);
 
   // Повторная заявка и заявка на подписанный адрес отвечают так же и писем не добавляют.
   assert.deepEqual(
@@ -252,7 +268,14 @@ test("form request writes the list for the gateway and queues one letter", async
     { ok: true },
   );
   assert.equal(queued(dir).length, 1);
-  assert.equal(stored(dir).items[0]!.status, "confirmed");
+  // После подтверждения адрес переходит в базу и уходит из заявок.
+  assert.deepEqual(
+    stored(dir).items.map((one) => [one.email, one.status]),
+    [["reader@example.com", "confirmed"]],
+  );
+  assert.deepEqual(asked(dir).items, []);
+  // База закрыта для посторонних: читать ее может только владелец и группа шлюза.
+  assert.equal(statSync(join(dir, "subscribers.json")).mode & 0o007, 0);
 });
 
 test("no consent, bad address and robots leave no trace", async () => {
@@ -277,6 +300,7 @@ test("no consent, bad address and robots leave no trace", async () => {
     { ok: true },
   );
   assert.ok(!existsSync(join(dir, "subscribers.json")));
+  assert.ok(!existsSync(join(dir, "pending.json")));
   assert.deepEqual(existsSync(join(dir, "outbox")) ? queued(dir) : [], []);
 });
 
@@ -302,13 +326,18 @@ test("one network address gets five requests an hour", async () => {
 
 test("unsubscribe by link, by one click from the mail program and by address", async () => {
   const dir = folder();
-  for (const email of ["a@example.com", "b@example.com", "c@example.com"])
+  for (const email of ["a@example.com", "b@example.com", "c@example.com", "d@example.com"])
     await site.subscribeRequest({ email, consent: true }, ip(), NOON);
-  const key = (email: string) => stored(dir).items.find((item) => item.email === email)!.key;
+  // Трое подтвердили подписку, четвертый остался заявкой.
+  for (const email of ["a@example.com", "b@example.com", "c@example.com"])
+    assert.deepEqual(await site.confirmRequest(keyOf(dir, email), NOON + HOUR), { ok: true });
+  assert.equal(stored(dir).items.length, 3);
+  const later = NOON + 2 * HOUR;
 
-  assert.deepEqual(await site.unsubscribeByKey(key("a@example.com"), NOON), { ok: true });
-  assert.deepEqual(await site.unsubscribeByKey(KEY, NOON), { ok: true }); // чужой ключ: тот же ответ, список цел
-  assert.equal((await site.unsubscribeByKey("?", NOON)).ok, false);
+  assert.deepEqual(await site.unsubscribeByKey(keyOf(dir, "a@example.com"), later), { ok: true });
+  assert.deepEqual(await site.unsubscribeByKey(KEY, later), { ok: true }); // чужой ключ: тот же ответ, список цел
+  assert.equal((await site.unsubscribeByKey("?", later)).ok, false);
+  assert.equal(stored(dir).items.length, 2);
 
   const post = (k: string) =>
     site.oneClick(
@@ -317,25 +346,46 @@ test("unsubscribe by link, by one click from the mail program and by address", a
         body: "List-Unsubscribe=One-Click",
       }),
     );
-  assert.equal((await post(key("b@example.com"))).status, 200);
+  assert.equal((await post(keyOf(dir, "b@example.com"))).status, 200);
   assert.equal((await post("bad")).status, 400);
 
+  // Ссылка отписки стоит и в письме подтверждения: по ней заявка удаляется, не дожидаясь срока.
+  assert.deepEqual(await site.unsubscribeByKey(keyOf(dir, "d@example.com"), later), { ok: true });
+  assert.deepEqual(asked(dir).items, []);
+
   // По адресу ответ один, был он в списке или нет.
-  assert.deepEqual(await site.unsubscribeByEmail("C@example.com", ip(), NOON), { ok: true });
-  assert.deepEqual(await site.unsubscribeByEmail("nobody@example.com", ip(), NOON), { ok: true });
+  assert.deepEqual(await site.unsubscribeByEmail("C@example.com", ip(), later), { ok: true });
+  assert.deepEqual(await site.unsubscribeByEmail("nobody@example.com", ip(), later), { ok: true });
   assert.deepEqual(stored(dir).items, []);
 });
 
 test("administrator sees the list and removes an address", async () => {
-  folder();
+  const dir = folder();
   await site.subscribeRequest({ email: "a@example.com", consent: true }, ip(), NOON);
-  const before = await site.list(NOON);
+  await site.subscribeRequest({ email: "b@example.com", consent: true }, ip(), NOON);
+  await site.confirmRequest(keyOf(dir, "a@example.com"), NOON + HOUR);
+  const before = await site.list(NOON + HOUR);
+  // Подписчик и заявка видны отдельно по статусу. Добавить адрес в базу администратор не может.
   assert.deepEqual(
-    [before.ok, before.open, before.rows.map((row) => [row.email, row.status])],
-    [true, true, [["a@example.com", "pending"]]],
+    [before.ok, before.open, before.rows.map((row) => [row.email, row.status]).sort()],
+    [
+      true,
+      true,
+      [
+        ["a@example.com", "confirmed"],
+        ["b@example.com", "pending"],
+      ],
+    ],
   );
-  assert.deepEqual(await site.remove("A@example.com", NOON), { ok: true });
-  assert.deepEqual((await site.list(NOON)).rows, []);
+  assert.deepEqual(
+    Object.keys(site)
+      .filter((name) => /add|insert|import/i.test(name))
+      .sort(),
+    [],
+  );
+  assert.deepEqual(await site.remove("A@example.com", NOON + HOUR), { ok: true });
+  assert.deepEqual(await site.remove("b@example.com", NOON + HOUR), { ok: true });
+  assert.deepEqual((await site.list(NOON + HOUR)).rows, []);
 });
 
 test("broken list is never overwritten", async () => {
@@ -351,6 +401,20 @@ test("broken list is never overwritten", async () => {
   assert.equal(readFileSync(join(dir, "subscribers.json"), "utf8"), "{не json");
   assert.deepEqual(queued(dir), []);
   assert.equal((await site.list(NOON)).ok, false);
+
+  // То же с файлом заявок: поверх испорченного файла сайт не пишет.
+  const other = folder();
+  mkdirSync(join(other, "outbox"));
+  writeFileSync(join(other, "pending.json"), '{"items":"не список"}');
+  const again = await site.subscribeRequest(
+    { email: "reader@example.com", consent: true },
+    ip(),
+    NOON,
+  );
+  assert.ok(!again.ok && /еще раз/.test(again.error));
+  assert.equal(readFileSync(join(other, "pending.json"), "utf8"), '{"items":"не список"}');
+  assert.ok(!existsSync(join(other, "subscribers.json")));
+  assert.deepEqual(queued(other), []);
 });
 
 test("on the server the form stays closed until setup creates the folder", async () => {
@@ -371,15 +435,18 @@ test("on the server the form stays closed until setup creates the folder", async
   }
 });
 
-test("the list keeps one copy a day", async () => {
+test("the base keeps one copy a day and requests never get into a copy", async () => {
   const dir = folder();
-  await site.subscribeRequest({ email: "a@example.com", consent: true }, ip(), NOON);
-  await site.subscribeRequest({ email: "b@example.com", consent: true }, ip(), NOON + 24 * HOUR);
-  await site.subscribeRequest(
-    { email: "c@example.com", consent: true },
-    ip(),
-    NOON + 24 * HOUR + 1000,
-  );
+  const joined = async (email: string, at: number) => {
+    await site.subscribeRequest({ email, consent: true }, ip(), at);
+    await site.confirmRequest(keyOf(dir, email), at + 1000);
+  };
+  await joined("a@example.com", NOON);
+  // Заявка базу не трогает: копии от нее не появляется.
+  await site.subscribeRequest({ email: "waiting@example.com", consent: true }, ip(), NOON + HOUR);
+  assert.deepEqual(readdirSync(join(dir, "backup")), []);
+  await joined("b@example.com", NOON + 24 * HOUR);
+  await joined("c@example.com", NOON + 24 * HOUR + 5000);
   assert.deepEqual(readdirSync(join(dir, "backup")), ["subscribers-2027-01-10.json"]);
   const copy = JSON.parse(
     readFileSync(join(dir, "backup", "subscribers-2027-01-10.json"), "utf8"),
@@ -397,31 +464,35 @@ test("terms from the policy hold without any visitor", async () => {
   assert.deepEqual(readdirSync(dir), []);
 
   await site.subscribeRequest({ email: "pending@example.com", consent: true }, ip(), NOON);
-  await site.subscribeRequest({ email: "reader@example.com", consent: true }, ip(), NOON + DAY);
-  const key = stored(dir).items.find((item) => item.email === "reader@example.com")!.key;
-  await site.confirmRequest(key, NOON + 2 * DAY);
-  assert.deepEqual(readdirSync(join(dir, "backup")), [
-    "subscribers-2027-01-10.json",
-    "subscribers-2027-01-11.json",
-  ]);
+  for (const [email, at] of [
+    ["reader@example.com", NOON + DAY],
+    ["second@example.com", NOON + 2 * DAY],
+  ] as const) {
+    await site.subscribeRequest({ email, consent: true }, ip(), at);
+    await site.confirmRequest(keyOf(dir, email), at + HOUR);
+  }
+  // Копия базы появляется перед первой записью дня. В первый день копировать было нечего.
+  assert.deepEqual(readdirSync(join(dir, "backup")), ["subscribers-2027-01-11.json"]);
 
-  // Через 7 дней неподтвержденный адрес уходит из списка, подтвержденный остается.
+  // Через 7 дней заявка без подтверждения удаляется, база остается.
   await site.sweep(NOON + 6 * DAY);
-  assert.equal(stored(dir).items.length, 2);
+  assert.deepEqual(
+    asked(dir).items.map((item) => item.email),
+    ["pending@example.com"],
+  );
   await site.sweep(NOON + 7 * DAY + 1000);
+  assert.deepEqual(asked(dir).items, []);
   assert.deepEqual(
     stored(dir).items.map((item) => item.email),
-    ["reader@example.com"],
+    ["reader@example.com", "second@example.com"],
   );
   // Копия живет 14 дней по дате в имени, даже если записей в эти дни не было.
   const copies = () => readdirSync(join(dir, "backup"));
-  assert.ok(copies().includes("subscribers-2027-01-10.json"));
   await site.sweep(Date.parse("2027-01-24T12:00:00+03:00"));
-  assert.ok(!copies().includes("subscribers-2027-01-10.json"));
-  assert.ok(copies().includes("subscribers-2027-01-16.json"));
-  await site.sweep(Date.parse("2027-02-15T12:00:00+03:00"));
+  assert.deepEqual(copies(), ["subscribers-2027-01-11.json"]);
+  await site.sweep(Date.parse("2027-01-25T12:00:00+03:00"));
   assert.deepEqual(copies(), []);
-  assert.equal(stored(dir).items.length, 1);
+  assert.equal(stored(dir).items.length, 2);
 });
 
 test("old requests leave the letter queue even when the gateway is stopped", async () => {
@@ -485,13 +556,17 @@ test("a broken write leaves no copy of the list behind", async () => {
   await site.subscribeRequest({ email: "reader@example.com", consent: true }, ip(), NOON);
   // Обрыв записи оставил временную копию списка с адресами. Вторая копия свежая: запись еще идет.
   const stray = join(dir, "subscribers.json.0000.tmp");
+  const other = join(dir, "pending.json.2222.tmp");
   const fresh = join(dir, "subscribers.json.1111.tmp");
   writeFileSync(stray, '{"items":[{"email":"gone@example.com"}]}');
+  writeFileSync(other, '{"items":[{"email":"asked@example.com"}]}');
   writeFileSync(fresh, "{}");
   utimesSync(stray, new Date(NOON), new Date(NOON));
+  utimesSync(other, new Date(NOON), new Date(NOON));
   utimesSync(fresh, new Date(NOON + HOUR), new Date(NOON + HOUR));
   await site.sweep(NOON + HOUR + 60 * 1000);
   assert.ok(!existsSync(stray));
+  assert.ok(!existsSync(other));
   assert.ok(existsSync(fresh));
   assert.equal((await site.list(NOON + HOUR)).rows.length, 1);
   await site.sweep(NOON + 3 * HOUR);
@@ -502,9 +577,11 @@ test("the mail gateway reads the list the site writes", async (t) => {
   const dir = folder();
   for (const email of ["first@example.com", "second@example.com", "pending@example.com"])
     await site.subscribeRequest({ email, consent: true }, ip(), NOON);
-  const key = (email: string) => stored(dir).items.find((item) => item.email === email)!.key;
+  const key = (email: string) => keyOf(dir, email);
   await site.confirmRequest(key("second@example.com"), NOON + 2 * HOUR);
   await site.confirmRequest(key("first@example.com"), NOON + HOUR);
+  // Заявки в файле, который читает шлюз, нет совсем.
+  assert.ok(!readFileSync(join(dir, "subscribers.json"), "utf8").includes("pending@example.com"));
 
   const code = [
     "import importlib.util, json, sys",
@@ -525,6 +602,109 @@ test("the mail gateway reads the list the site writes", async (t) => {
     ["first@example.com", key("first@example.com")],
     ["second@example.com", key("second@example.com")],
   ]);
+});
+
+test("an old mixed list is split: requests leave the base, the day count stays", async () => {
+  const dir = folder();
+  const at = new Date(NOON).toISOString();
+  const record = (email: string, key: string, status: "pending" | "confirmed") => ({
+    email,
+    status,
+    key,
+    createdAt: at,
+    ...(status === "confirmed" ? { confirmedAt: at } : {}),
+    consent: { at, ip: "203.0.113.1", version: "2026-12-31" },
+    letters: status === "confirmed" ? [] : [at],
+  });
+  // Так список выглядел до 01.01.2027: подписчик, заявка и суточный счет писем в одном файле.
+  mkdirSync(join(dir, "outbox"));
+  writeFileSync(
+    join(dir, "subscribers.json"),
+    JSON.stringify({
+      version: 1,
+      items: [
+        record("reader@example.com", KEY, "confirmed"),
+        record("waiting@example.com", OTHER, "pending"),
+      ],
+      day: { date: "2027-01-09", letters: 7 },
+    }),
+  );
+  // Первое же обращение к списку делит файл. Администратор видит обоих, каждого со своим статусом.
+  assert.deepEqual(
+    (await site.list(NOON + HOUR)).rows.map((row) => [row.email, row.status]).sort(),
+    [
+      ["reader@example.com", "confirmed"],
+      ["waiting@example.com", "pending"],
+    ],
+  );
+  assert.deepEqual(Object.keys(stored(dir)).sort(), ["items", "version"]);
+  assert.deepEqual(
+    stored(dir).items.map((item) => item.email),
+    ["reader@example.com"],
+  );
+  assert.deepEqual(
+    asked(dir).items.map((item) => [item.email, item.key]),
+    [["waiting@example.com", OTHER]],
+  );
+  assert.deepEqual(asked(dir).day, { date: "2027-01-09", letters: 7 });
+  // Ссылка из письма, которое ушло до деления, подтверждает адрес как раньше.
+  assert.deepEqual(await site.confirmRequest(OTHER, NOON + 2 * HOUR), { ok: true });
+  assert.deepEqual(
+    stored(dir).items.map((item) => [item.email, item.status]),
+    [
+      ["reader@example.com", "confirmed"],
+      ["waiting@example.com", "confirmed"],
+    ],
+  );
+  assert.deepEqual(asked(dir).items, []);
+});
+
+test("an address gets into the base only through its own confirmation", async () => {
+  const dir = folder();
+  await site.subscribeRequest({ email: "reader@example.com", consent: true }, ip(), NOON);
+  // Запись в файле заявок исправили руками: статус "подтвержден". Подписчиком адрес от этого не становится.
+  const forged = asked(dir);
+  forged.items[0]!.status = "confirmed";
+  writeFileSync(join(dir, "pending.json"), JSON.stringify(forged));
+  await site.subscribeRequest({ email: "other@example.com", consent: true }, ip(), NOON + HOUR);
+  assert.ok(!existsSync(join(dir, "subscribers.json")));
+  assert.deepEqual(
+    (await site.list(NOON + HOUR)).rows.map((row) => row.status),
+    ["pending", "pending"],
+  );
+  assert.deepEqual(
+    asked(dir).items.map((item) => item.status),
+    ["pending", "pending"],
+  );
+
+  // Запись оборвалась между двумя файлами: адрес уже в базе и еще в заявках. Верна база, дубля нет.
+  const before = readFileSync(join(dir, "pending.json"), "utf8");
+  assert.deepEqual(await site.confirmRequest(keyOf(dir, "reader@example.com"), NOON + 2 * HOUR), {
+    ok: true,
+  });
+  writeFileSync(join(dir, "pending.json"), before);
+  assert.deepEqual(
+    (await site.list(NOON + 3 * HOUR)).rows
+      .filter((row) => row.email === "reader@example.com")
+      .map((row) => row.status),
+    ["confirmed"],
+  );
+  await site.subscribeRequest({ email: "third@example.com", consent: true }, ip(), NOON + 3 * HOUR);
+  assert.deepEqual(
+    asked(dir)
+      .items.map((item) => item.email)
+      .sort(),
+    ["other@example.com", "third@example.com"],
+  );
+  assert.deepEqual(
+    stored(dir).items.map((item) => item.email),
+    ["reader@example.com"],
+  );
+
+  // Правило в одной строке: в базу идут только подтвержденные, остальное - заявки.
+  const mixed = joinStore(stored(dir).items, asked(dir).items);
+  assert.ok(baseOf(mixed).every((item) => item.status === "confirmed" && item.confirmedAt));
+  assert.ok(waitingOf(mixed).every((item) => item.status === "pending" && !item.confirmedAt));
 });
 
 test("site and gateway agree on limits and terms", () => {

@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import smtplib
 import socket
@@ -63,11 +64,14 @@ class Mail:
         # Что сервер отвечает о ящике отправителя: код и ответ. Исключение - спросить не удалось.
         self.own: tuple[int, str] | Exception = (250, "250 2.1.5 ok")
         self.asked: list[str] = []
+        self.targets: list[str] = []    # на какой адрес шлюз спрашивал о приеме письма
+        self.settings: list[dict] = []  # с какими настройками открывались соединения
 
     def __call__(self, settings: dict):
         if self.down:
             raise self.down
         self.opened += 1
+        self.settings.append(settings)
         if self.opened in self.fail:
             raise self.fail[self.opened]
         self.live += 1
@@ -80,8 +84,9 @@ class Mail:
             raise self.plan[to]
         self.sent.append((to, message))
 
-    def probe(self, address: str) -> tuple[int, str]:
+    def probe(self, address: str, to: str = "") -> tuple[int, str]:
         self.asked.append(address)
+        self.targets.append(to or address)
         if isinstance(self.own, Exception):
             raise self.own
         return self.own
@@ -892,8 +897,128 @@ class GatewayTest(unittest.TestCase):
             for mark in ("ё", "—", "–", "«", "»", "помощ", "помога"):
                 self.assertNotIn(mark, part)
 
+    def test_confirmation_letter_has_an_unsubscribe_link_in_its_footer(self):
+        """Ссылка отписки стоит в подвале каждого письма: решение Виктории от 01.01.2027."""
+        key = "N" * 24
+        message = gateway.confirmation({"from": "vu@example.com", "name": "Виктория Уткина"}, "new@example.com", key)
+        confirm, off = f"{gateway.CONFIRM}?k={key}", f"{UNSUBSCRIBE}?k={key}"
+        text, page = message.get_body(("plain",)).get_content(), message.get_body(("html",)).get_content()
+        # В тексте подвал - последние строки: что делает ссылка, слова ссылки и сама ссылка.
+        self.assertEqual(text.rstrip("\n").splitlines()[-3:], [gateway.CONFIRM_FOOT, gateway.CONFIRM_OFF, off])
+        # В верстке ссылок две: кнопка подтверждения и отписка после подписи.
+        self.assertEqual(re.findall(r'href="([^"]+)"', page), [confirm, off])
+        self.assertLess(page.index("Виктория Уткина</p>"), page.index(f'href="{off}"'))
+        self.assertIn(f">{gateway.CONFIRM_OFF}</a>", page)
+        # Строка подвала в верстке - те же слова, что в тексте.
+        self.assertIn(f">{gateway.CONFIRM_FOOT}</p>", page.replace("&nbsp;", " "))
+        # Срок в подвале тот же, что в письме и у сайта: заявка без подтверждения живет 7 дней.
+        self.assertIn("Ссылка действует 7 дней", text)
+        self.assertIn("export const PENDING_DAYS = 7;", (ROOT / "src" / "lib" / "digest.ts").read_text(encoding="utf-8"))
+        self.assertNotIn("{", page.split("</head>")[1])  # все подстановки сделаны
+        # Слова ссылки те же, что в письме выпуска.
+        self.assertIn(f'FOOT_LINK = "{gateway.CONFIRM_OFF}"', (ROOT / "digest" / "render.py").read_text(encoding="utf-8"))
+        # Почтовая программа показывает свою кнопку отписки. Рассылкой письмо подтверждения не помечено.
+        self.assertEqual(message["List-Unsubscribe"], f"<{off}>")
+        self.assertEqual(message["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+        self.assertIsNone(message["Precedence"])
+        self.assertIsNone(message["List-Id"])
+        self.assertEqual(message["To"], "new@example.com")
+        # Оформление прежнее: три цвета и те же размеры шрифта.
+        self.assertEqual(set(re.findall(r"#[0-9A-Fa-f]{6}", page)), {"#131417", "#EEF2F8", "#E4A9CE"})
+        self.assertEqual(set(re.findall(r"font-size:(\d+)px", page)), {"13", "17", "26"})
+
+    OWN = {"host": "smtp.service.example", "port": 587, "user": "api-user", "password": "y", "from": "digest@news.example.com",
+           "name": "Digest", "reply_to": "vu@example.com", "copy": "owner@example.com"}
+
+    def test_digest_uses_its_own_mailbox_when_it_is_set(self):
+        """Свой ящик или сервис рассылок: письма дайджеста не идут с ящика радара и переписки."""
+        (self.paths.config / gateway.OWN_MAIL).write_text(json.dumps(self.OWN))
+        self.run_gateway("publish 7", PAGE)
+        # Контрольная копия идет на адрес copy: у адреса отправителя в сервисе рассылок ящика может не быть.
+        self.assertIn("контрольная копия отправлена на owner@example.com", self.run_gateway("test 7", letter()))
+        self.clock = NOON + 60
+        self.run_gateway("send 7", letter())
+        self.request(1)
+        self.run_gateway("outbox")
+        (to_control, control), (_, anna), (_, boris), (to_report, report), (to_new, asked) = self.mail.sent
+        self.assertEqual((to_control, to_report, to_new), ("owner@example.com", "owner@example.com", "new1@example.com"))
+        for message in (control, anna, boris, report, asked):
+            self.assertEqual(message["From"], "Digest <digest@news.example.com>")
+            self.assertEqual(message["Reply-To"], "vu@example.com")
+        # Письмо выпуска идет скрытой копией: в поле "Кому" отправитель, а не адрес контрольной копии.
+        self.assertEqual((anna["To"], control["To"]), ("digest@news.example.com", "digest@news.example.com"))
+        self.assertNotIn("owner@example.com", anna.as_string())
+        # Все соединения открыты с настройками дайджеста, а не радара.
+        self.assertEqual({settings["host"] for settings in self.mail.settings}, {"smtp.service.example"})
+
+    def test_refused_control_copy_on_a_separate_address_pauses_the_mail_too(self):
+        """Копия идет на отдельный адрес. Сервер его не принял: подписчикам письмо без копии не уйдет, почта ждет."""
+        (self.paths.config / gateway.OWN_MAIL).write_text(json.dumps(self.OWN))
+        self.run_gateway("publish 7", PAGE)
+        self.mail.plan["owner@example.com"] = gateway.Refused(550, b"5.1.1 <owner@example.com> no such user")
+        with self.assertRaisesRegex(gateway.NotSent, r"не принял адрес контрольной копии: 550 5\.1\.1$"):
+            self.run_gateway("test 7", letter())
+        with self.assertRaisesRegex(gateway.GatewayError, "почта на паузе"):
+            self.run_gateway("test 7", letter())
+        self.assertEqual((self.mail.opened, self.mail.sent), (1, []))
+        self.assertFalse(self.paths.mark("7", "test").exists())
+
+    def test_without_own_mailbox_letters_go_as_before(self):
+        self.prepare()
+        (to, control), = self.mail.sent
+        self.assertEqual((to, control["From"], control["Reply-To"]), ("vu@example.com", "Виктория Уткина <vu@example.com>", None))
+        self.assertEqual(self.mail.settings[0]["host"], "smtp.example.com")
+
+    def test_broken_own_mailbox_never_falls_back_to_the_shared_one(self):
+        own = self.paths.config / gateway.OWN_MAIL
+        self.run_gateway("publish 7", PAGE)
+        for content in ("{", json.dumps({**self.OWN, "password": ""}), json.dumps({**self.OWN, "copy": "не адрес"}),
+                        json.dumps({**self.OWN, "from": "digest"}), json.dumps([self.OWN])):
+            own.write_text(content)
+            with self.assertRaisesRegex(gateway.GatewayError, r"setup-digest\.sh --mail"):
+                self.run_gateway("test 7", letter())
+        self.request(1)
+        with self.assertRaisesRegex(gateway.GatewayError, r"setup-digest\.sh --mail"):
+            self.run_gateway("outbox")
+        # Ни одного соединения: ящик радара шлюз вместо своего не берет. Заявка ждет, пока почту исправят.
+        self.assertEqual((self.mail.opened, self.mail.sent, self.waiting()), (0, [], ["1.json"]))
+
+    def test_mailcheck_tries_new_settings_without_sending_a_letter(self):
+        answer = self.run_gateway("mailcheck", json.dumps(self.OWN).encode())
+        self.assertEqual(answer, "почта работает: сервер smtp.service.example принял вход и адрес отправителя")
+        # Шлюз вошел на сервер и спросил, примет ли он письмо от отправителя на адрес контрольной копии. Письма не было.
+        self.assertEqual((self.mail.opened, self.mail.asked, self.mail.targets, self.mail.sent),
+                         (1, ["digest@news.example.com"], ["owner@example.com"], []))
+        self.assertEqual(self.mail.settings[0]["host"], "smtp.service.example")
+        # Проверка ничего не записывает: ни настроек, ни паузы, ни строки в журнале.
+        for trace in (self.paths.config / gateway.OWN_MAIL, self.paths.state / gateway.PAUSE, self.paths.state / "log"):
+            self.assertFalse(trace.exists(), trace.name)
+
+        # Сервер не принимает отправителя: в ответе только код, слов сервера и адресов нет, паузы нет.
+        self.mail.own = (550, "550 5.7.1 sender digest@news.example.com is not verified")
+        with self.assertRaisesRegex(gateway.GatewayError, r"не принимает письма от этого отправителя: 550 5\.7\.1$"):
+            self.run_gateway("mailcheck", json.dumps(self.OWN).encode())
+        self.assertFalse((self.paths.state / gateway.PAUSE).exists())
+        for bad, why in ((b"{", "формате JSON"), (json.dumps({**self.OWN, "password": ""}).encode(), "нужны host, user, password и from"),
+                         (json.dumps({**self.OWN, "reply_to": "кому-то"}).encode(), "reply_to - не адрес"),
+                         (b" " * (gateway.MAX_SETTINGS + 1), "больше 16 КБ")):
+            with self.assertRaisesRegex(gateway.GatewayError, why):
+                self.run_gateway("mailcheck", bad)
+        self.assertEqual(self.mail.opened, 2)
+
+    def test_mailcheck_without_input_checks_the_working_mailbox_and_keeps_its_pause(self):
+        self.assertIn("сервер smtp.example.com принял", self.run_gateway("mailcheck"))
+        self.assertEqual((self.mail.asked, self.mail.targets), (["vu@example.com"], ["vu@example.com"]))
+        # Действующий ящик на паузе после отказа: новая попытка продлила бы блокировку, шлюз ее не делает.
+        gateway.set_pause(self.paths, self.clock, 3600, "проверка")
+        with self.assertRaisesRegex(gateway.GatewayError, "почта на паузе"):
+            self.run_gateway("mailcheck")
+        self.assertEqual(self.mail.opened, 1)
+        # Нового ящика пауза прежнего не касается.
+        self.assertIn("почта работает", self.run_gateway("mailcheck", json.dumps(self.OWN).encode()))
+
     def test_bad_commands_and_pages_are_refused(self):
-        for command in ("", "send", "send 0", "send 07", "send 7 8", "delete 7", "publish ../7", "outbox 7"):
+        for command in ("", "send", "send 0", "send 07", "send 7 8", "delete 7", "publish ../7", "outbox 7", "mailcheck 7"):
             with self.assertRaises(gateway.GatewayError):
                 self.run_gateway(command, PAGE)
         with self.assertRaisesRegex(gateway.GatewayError, "нет оформления"):

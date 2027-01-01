@@ -12,9 +12,13 @@
 #   deploy/setup-digest.sh --off      - остановить рассылку: выпуски и письма подтверждения не уходят,
 #                                       запуск, который уже идет, обрывается на текущем письме
 #   deploy/setup-digest.sh --resume   - снять паузы почты после исправления причины отказа
+#   deploy/setup-digest.sh --mail     - свой отправитель дайджеста, Yandex Cloud Postbox или отдельный ящик:
+#                                       скрипт спрашивает сервер, вход и адреса, сервер проверяет их без письма
+#                                       и записывает /etc/nowater-radar/digest-mail.json
 #
-# Почту скрипт не настраивает: дайджест уходит с того же ящика, что AI-радар (deploy/setup-radar.sh).
-# Сайт с формой подписки выкатывает ./deploy.sh. Порядок работы - digest/README.md.
+# Пока --mail не запускали, дайджест уходит с того же ящика, что AI-радар (deploy/setup-radar.sh).
+# Обычная установка почту не трогает. Сайт с формой подписки выкатывает ./deploy.sh.
+# Порядок работы - digest/README.md.
 #
 # Если прямой маршрут до сервера не работает: BV_JUMP=root@206.189.181.64 deploy/setup-digest.sh
 
@@ -42,8 +46,8 @@ case "${1:-}" in
     # Обе паузы шлюза, память очереди подтверждений о заявках с отказом и отметки наблюдателя о неудачных попытках.
     "${SSH[@]}" "$SERVER" 'rm -f /var/lib/nowater-digest/state/pause /var/lib/nowater-digest/state/outbox-pause /var/lib/nowater-digest/state/outbox-refused /var/lib/nowater-digest/state/*.failed && echo "Паузы почты сняты."'
     exit 0 ;;
-  '') ;;
-  *) echo 'Запуск: deploy/setup-digest.sh [--off | --resume]' >&2; exit 2 ;;
+  ''|--mail) ;;
+  *) echo 'Запуск: deploy/setup-digest.sh [--off | --resume | --mail]' >&2; exit 2 ;;
 esac
 
 echo '==> [1/3] Проверяю ветку'
@@ -52,9 +56,58 @@ if [[ "$branch" != main ]]; then
   echo "Сейчас ветка $branch. На сервер ставим только то, что влито в main: git checkout main && git pull" >&2
   exit 1
 fi
-if ! git diff --quiet HEAD -- deploy/digest_gateway.py deploy/digest_watch.py deploy/nginx-nowater-ai-radar.conf deploy/setup-digest.sh; then
+if ! git diff --quiet HEAD -- deploy/digest_gateway.py deploy/digest_watch.py deploy/digest_mail.py deploy/nginx-nowater-ai-radar.conf deploy/setup-digest.sh; then
   echo 'В рассылке дайджеста есть незакоммиченные правки. Сначала коммит и влить в main.' >&2
   exit 1
+fi
+
+if [[ "${1:-}" == --mail ]]; then
+  echo '==> [2/3] Свой отправитель дайджеста: Yandex Cloud Postbox или отдельный ящик'
+  echo 'Ключ или пароль вводите сами: он не отображается, в репозиторий и в журналы не попадает.'
+  echo 'Пустой ключ или пароль - ничего не менять.'
+  read -rp 'Сервер почты [postbox.cloud.yandex.net]: ' mail_host; mail_host=${mail_host:-postbox.cloud.yandex.net}
+  read -rp 'Порт [465]: ' mail_port; mail_port=${mail_port:-465}
+  [[ "$mail_port" =~ ^[0-9]{1,5}$ ]] || { echo 'Порт - это число, обычно 465 или 587' >&2; exit 1; }
+  read -rp 'Имя пользователя (у Postbox - идентификатор API-ключа, у ящика - полный адрес): ' mail_user
+  if [[ "$mail_user" == *@* ]]; then
+    read -rp "Адрес отправителя [$mail_user]: " mail_from; mail_from=${mail_from:-$mail_user}
+    read -rp 'Имя отправителя [Виктория Уткина]: ' mail_name; mail_name=${mail_name:-Виктория Уткина}
+    read -rp 'Адрес для ответов подписчиков [адрес отправителя]: ' mail_reply
+    read -rp 'Адрес для контрольной копии и итога отправки [адрес отправителя]: ' mail_copy
+  else
+    # У сервиса имя для входа - не адрес, а у адреса отправителя на поддомене обычно нет своего ящика.
+    # Контрольная копия заменяет согласование выпуска, поэтому ее адрес здесь называют явно.
+    not_named='не назван: настройки почты дайджеста не менялись.'
+    read -rp 'Адрес отправителя на своем домене, например digest@news.nowater.tech: ' mail_from
+    [[ -n "$mail_from" ]] || { echo "Адрес отправителя $not_named" >&2; exit 1; }
+    read -rp 'Имя отправителя [Виктория Уткина]: ' mail_name; mail_name=${mail_name:-Виктория Уткина}
+    read -rp 'Адрес для ответов подписчиков (ящик, который вы читаете): ' mail_reply
+    [[ -n "$mail_reply" ]] || { echo "Адрес для ответов $not_named" >&2; exit 1; }
+    read -rp 'Адрес для контрольной копии и итога отправки (ящик, который вы читаете): ' mail_copy
+    [[ -n "$mail_copy" ]] || { echo "Адрес контрольной копии $not_named" >&2; exit 1; }
+  fi
+  printf 'Секретная часть API-ключа или пароль приложения (не отображается): '; read -rs mail_pass; echo
+  if [[ -z "$mail_pass" ]]; then
+    echo 'Ключ или пароль пустой: настройки почты дайджеста не менялись.'
+    exit 0
+  fi
+  # Пароль идет только потоком ввода: в списке команд и в журналах его нет ни на Mac, ни на сервере.
+  payload=$(printf '%s\n' "$mail_pass" | HOST_="$mail_host" PORT_="$mail_port" USER_="$mail_user" FROM_="$mail_from" \
+    NAME_="$mail_name" REPLY_="$mail_reply" COPY_="$mail_copy" python3 -c '
+import json, os, sys
+password = sys.stdin.readline().rstrip("\n").rstrip("\r")
+print(json.dumps({"host": os.environ["HOST_"], "port": int(os.environ["PORT_"]), "user": os.environ["USER_"], "password": password,
+                  "from": os.environ["FROM_"], "name": os.environ["NAME_"], "reply_to": os.environ["REPLY_"],
+                  "copy": os.environ["COPY_"]}, ensure_ascii=False))
+')
+  unset mail_pass
+  stage=$("${SSH[@]}" "$SERVER" 'mktemp -d /var/tmp/nowater-digest.XXXXXXXX')
+  [[ "$stage" =~ ^/var/tmp/nowater-digest\.[a-zA-Z0-9]+$ ]] || exit 2
+  "${SCP[@]}" deploy/digest_mail.py "$SERVER:$stage/"
+  echo '==> [3/3] Сервер проверяет почту без письма и записывает настройки'
+  printf '%s\n' "$payload" | "${SSH[@]}" "$SERVER" python3 -I "$stage/digest_mail.py" "$stage"
+  unset payload
+  exit 0
 fi
 
 echo '==> [2/3] Ставлю рассылку на сервер nowater.tech'
