@@ -1,22 +1,41 @@
 /**
- * "Дайджест ИИ": правила подписки. Без node-модулей: файл читают и страницы, и сервер.
+ * "ЖЖ ИИ": правила подписки. Без node-модулей: файл читают и страницы, и сервер.
+ *
+ * До 01.01.2027 рассылка называлась "Дайджест ИИ" и выходила раз в неделю. Слово digest
+ * осталось в адресах страниц, именах файлов и команд: подписчик видит только новое имя.
  *
  * Список подписчиков ведет сайт, письма отправляет шлюз nowater-digest
- * (deploy/digest_gateway.py). Шлюз читает тот же файл, поэтому форма записи -
+ * (deploy/digest_gateway.py). Шлюз читает файл базы, поэтому форма записи -
  * адрес, статус, ключ, время подтверждения - меняется только вместе с ним.
- * Порядок работы - digest/README.md.
+ *
+ * В базе рассылки лежат только адреса, которые человек сам подтвердил по ссылке из письма:
+ * решение Виктории от 01.01.2027. Заявка ждет подтверждения в отдельном файле и в базу
+ * не попадает. Порядок работы - digest/README.md.
  */
 
-export const DIGEST_NAME = "Дайджест ИИ";
+export const DIGEST_NAME = "ЖЖ ИИ";
+/** Расшифровка имени: стоит в заголовке страницы подписки. */
+export const DIGEST_FULL_NAME = "Живой Журнал применения Искусственного Интеллекта";
+/** Письмо выходит раз в месяц в этот день: решение Виктории от 01.01.2027. */
+export const ISSUE_DAY = 28;
+/**
+ * Номер выпуска, на который ведет ссылка "Пример выпуска" со страницы подписки.
+ * Пока выпусков не было, здесь 0 и ссылки на странице нет.
+ */
+export const SAMPLE_ISSUE: number = 0;
 
 /** Оператор данных и адрес для обращений: стоят в согласии и политике. */
 export const OPERATOR = "ИП Уткина Виктория Викторовна, ИНН 771586055972";
 export const CONTACT_EMAIL = "vu@withoutwater.ru";
 
-/** Версия текста согласия. Записывается к каждому адресу вместе со временем и адресом сети. */
-export const CONSENT_VERSION = "2026-12-31";
-export const CONSENT_LABEL =
-  'Даю согласие на обработку адреса электронной почты для рассылки "Дайджест ИИ"';
+/**
+ * Версия текстов согласий. Записывается к каждому адресу вместе со временем и адресом сети.
+ * С редакции 2027-01-01 в форме две отметки: на обработку персональных данных и на получение
+ * рассылки. Обе обязательны и заранее не стоят, поэтому запись подтверждает оба согласия.
+ */
+export const CONSENT_VERSION = "2027-01-01";
+export const NEED_DATA_CONSENT = "Для подписки нужно согласие на обработку персональных данных";
+export const NEED_MAIL_CONSENT = "Для подписки нужно согласие на получение рассылки";
 
 /** Неподтвержденный адрес живет 7 дней: столько же действует ссылка из письма. */
 export const PENDING_DAYS = 7;
@@ -24,7 +43,7 @@ export const PENDING_DAYS = 7;
 export const MAX_LETTERS = 3;
 /** Часов между письмами подтверждения на один адрес. */
 export const LETTER_GAP_HOURS = 24;
-/** Писем подтверждения за сутки на всех: столько же держит шлюз. Ящик общий с AI-радаром. */
+/** Писем подтверждения за сутки на всех: столько же держит шлюз. Лимит бережет ящик отправителя. */
 export const LETTERS_PER_DAY = 40;
 /** Запросов в час с одного адреса сети. */
 export const REQUESTS_PER_HOUR = 5;
@@ -54,6 +73,31 @@ export type Store = {
 };
 
 export const emptyStore = (): Store => ({ version: 1, items: [], day: { date: "", letters: 0 } });
+
+/** База рассылки: только подтвержденные адреса. В файл, который читает шлюз, попадает только она. */
+export const baseOf = (store: Store): Subscriber[] =>
+  store.items.filter((item) => item.status === "confirmed");
+
+/** Заявки: адреса, которые ждут подтверждения. Лежат в своем файле не дольше PENDING_DAYS дней. */
+export const waitingOf = (store: Store): Subscriber[] =>
+  store.items.filter((item) => item.status !== "confirmed");
+
+/**
+ * Список в памяти из двух файлов: базы и заявок. Запись из файла заявок подписчиком не
+ * считается, что бы в ней ни стояло. Адрес, который есть в обоих файлах, берется из базы:
+ * так бывает, если запись оборвалась между двумя файлами.
+ */
+export function joinStore(
+  base: Subscriber[],
+  waiting: Subscriber[],
+  day: Store["day"] = { date: "", letters: 0 },
+): Store {
+  const known = new Set(base.map((item) => item.email));
+  const rest = waiting
+    .filter((item) => !known.has(item.email))
+    .map((item) => (item.status === "pending" ? item : { ...item, status: "pending" as const }));
+  return { version: 1, items: [...base, ...rest], day };
+}
 
 // То же правило, что в deploy/digest_gateway.py: адрес, который принял сайт, примет и шлюз.
 // Только латиница: до знака @ буквы, цифры и знаки _ % + -, точка стоит только между ними.
@@ -152,12 +196,22 @@ export function subscribe(
   };
 }
 
-/** Подтверждение по ключу из письма. Повторное подтверждение ничего не меняет. */
-export function confirm(before: Store, key: string, now: number): { store: Store; ok: boolean } {
+export type Confirmed = {
+  store: Store;
+  ok: boolean;
+  /** Приветственное письмо, которое нужно поставить в очередь: только при первом подтверждении */
+  welcome: { to: string; key: string } | null;
+};
+
+/**
+ * Подтверждение по ключу из письма. Повторное подтверждение ничего не меняет и второго
+ * приветственного письма не дает.
+ */
+export function confirm(before: Store, key: string, now: number): Confirmed {
   const store = tidy(before, now);
   const found = store.items.find((item) => item.key === key);
-  if (!found) return { store, ok: false };
-  if (found.status === "confirmed") return { store, ok: true };
+  if (!found) return { store, ok: false, welcome: null };
+  if (found.status === "confirmed") return { store, ok: true, welcome: null };
   const items = store.items.map((item) =>
     item === found
       ? {
@@ -168,8 +222,21 @@ export function confirm(before: Store, key: string, now: number): { store: Store
         }
       : item,
   );
-  return { store: { ...store, items }, ok: true };
+  return { store: { ...store, items }, ok: true, welcome: { to: found.email, key: found.key } };
 }
+
+/** Чей ключ: подписчика, заявки без подтверждения или ничей. */
+export const ownerOf = (store: Store, key: string): Subscriber["status"] | null =>
+  store.items.find((item) => item.key === key)?.status ?? null;
+
+/**
+ * Страницу отписки по ссылке из письма открыл человек, а не робот. Почтовые сервисы сами
+ * открывают ссылки из писем для проверки. Робот, который не выполняет скрипты страницы, до этой
+ * проверки не доходит. Управляемый браузер выдает отметка webdriver, страницу в фоне - скрытая
+ * вкладка. В обоих случаях страница сама не отписывает и оставляет кнопку.
+ */
+export const openedByPerson = (page: { webdriver?: boolean; visibility?: string }): boolean =>
+  page.webdriver !== true && page.visibility === "visible";
 
 /** Отписка: запись удаляется целиком. */
 export function unsubscribe(

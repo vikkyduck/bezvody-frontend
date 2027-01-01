@@ -35,7 +35,7 @@ export function Landing() {
             to="/digest"
             className="inline-flex min-h-11 items-center text-[10px] font-bold uppercase tracking-[0.18em] text-[color:var(--color-text-secondary)] transition-colors hover:text-[color:var(--color-text-primary)]"
           >
-            Дайджест ИИ
+            ЖЖ ИИ
           </Link>
           <Link to="/vhod" className="action-line">
             Войти

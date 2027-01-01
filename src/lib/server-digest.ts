@@ -1,5 +1,5 @@
 /**
- * Подписка на "Дайджест ИИ": серверные функции для страниц /digest и кабинета администратора.
+ * Подписка на "ЖЖ ИИ": серверные функции для страниц /digest и кабинета администратора.
  *
  * Работа с диском - в server-digest-store.ts, правила - в digest.ts. Здесь только
  * вход с сайта: откуда пришел запрос и кому что можно. Формы открыты всем, список
@@ -7,9 +7,9 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 
-import type { DigestAnswer, DigestList } from "./server-digest-store";
+import type { DigestAnswer, DigestList, OffAnswer } from "./server-digest-store";
 
-export type { DigestAnswer, DigestList };
+export type { DigestAnswer, DigestList, OffAnswer };
 
 /** Адрес сети ставит nginx. Приложение слушает только петлю, поэтому заголовку можно верить. */
 async function requestIp(): Promise<string> {
@@ -20,7 +20,7 @@ async function requestIp(): Promise<string> {
 }
 
 export const subscribeDigestServer = createServerFn({ method: "POST" })
-  .validator((data: { email: string; consent: boolean; trap: string }) => data)
+  .validator((data: { email: string; consent: boolean; mailing: boolean; trap: string }) => data)
   .handler(async ({ data }): Promise<DigestAnswer> => {
     const store = await import("./server-digest-store");
     return store.subscribeRequest(data, await requestIp());
@@ -40,6 +40,17 @@ export const unsubscribeDigestServer = createServerFn({ method: "POST" })
     return data.key
       ? store.unsubscribeByKey(data.key)
       : store.unsubscribeByEmail(data.email, await requestIp());
+  });
+
+/**
+ * Отписка самим открытием личной ссылки из письма. Заявку без подтверждения так не удалить:
+ * для нее ответ просит кнопку.
+ */
+export const unsubscribeAtOnceDigestServer = createServerFn({ method: "POST" })
+  .validator((data: { key: string }) => data)
+  .handler(async ({ data }): Promise<OffAnswer> => {
+    const store = await import("./server-digest-store");
+    return store.unsubscribeAtOnce(data.key);
   });
 
 // ── Администратор ─────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Страница и письмо выпуска "Дайджеста ИИ" из JSON выпуска.
+"""Страница и письмо выпуска рассылки "ЖЖ ИИ" из JSON выпуска.
 
     python3 -I digest/render.py issue.json --out digest/issues/7
 
@@ -42,7 +42,11 @@ def _radar():
 R = _radar()
 H, IssueError = R.H, R.IssueError
 
-NAME = "Дайджест ИИ"
+# До 01.01.2027 рассылка называлась "Дайджест ИИ" и выходила раз в неделю. Разделы выпуска ниже остались
+# от дайджеста новостей: под дневник "ЖЖ ИИ" формат выпуска еще не переделан, см. digest/README.md.
+NAME = "ЖЖ ИИ"
+# Выпуск выходит раз в месяц, 28-го числа: период - с 28-го числа прошлого месяца по 27-е число этого.
+MAX_PERIOD_DAYS = 31
 BASE_URL = "https://nowater.tech/digest/"
 SUBSCRIBE_URL = "https://nowater.tech/digest"
 UNSUBSCRIBE_URL = "https://nowater.tech/digest/otpiska"
@@ -135,8 +139,8 @@ def check(issue: Any) -> dict[str, Any]:
         number = 0
     period = issue.get("period") if isinstance(issue.get("period"), dict) else {}
     start, end = R._date(period.get("from"), "period.from", problems), R._date(period.get("to"), "period.to", problems)
-    if start and end and not dt.timedelta(0) <= end - start <= dt.timedelta(days=14):
-        problems.append("period: конец периода раньше начала или период длиннее 14 дней")
+    if start and end and not dt.timedelta(0) <= end - start <= dt.timedelta(days=MAX_PERIOD_DAYS):
+        problems.append(f"period: конец периода раньше начала или период длиннее {MAX_PERIOD_DAYS} дня")
 
     # Письмо уходит на следующий день после конца периода в 12:00 по Москве, если выпуск не назвал другое время.
     send_at = issue.get("send_at")
@@ -303,7 +307,7 @@ def page(issue: dict[str, Any]) -> str:
 # без точки у сути и заголовков, верстка на таблицах. Ссылок в письме две: кнопка на страницу выпуска
 # и отписка. Ссылку отписки шлюз заменяет личной для каждого подписчика.
 
-FOOT_WHY = "Вы получили это письмо, потому что подписались на Дайджест ИИ на сайте nowater.tech"
+FOOT_WHY = "Вы получили это письмо, потому что подписались на ЖЖ ИИ на сайте nowater.tech"
 FOOT_LINK = "Отписаться от рассылки"
 BUTTON = "Весь выпуск на сайте"
 
@@ -430,7 +434,7 @@ def mail(issue: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Страница и письмо Дайджеста ИИ из JSON выпуска")
+    parser = argparse.ArgumentParser(description="Страница и письмо выпуска ЖЖ ИИ из JSON выпуска")
     parser.add_argument("issue", type=Path, help="файл выпуска в формате digest/example-issue.json")
     parser.add_argument("--out", type=Path, required=True, help="папка для page.html, mail.json и mail-preview.html")
     args = parser.parse_args(argv)

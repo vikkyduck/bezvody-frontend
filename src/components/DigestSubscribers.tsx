@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { SubscriberRow } from "@/lib/digest";
+import { PENDING_DAYS, type SubscriberRow } from "@/lib/digest";
 import { listDigestServer, removeDigestServer } from "@/lib/server-digest";
 import { useSession } from "@/lib/session";
 
 /**
- * Подписчики "Дайджеста ИИ" глазами администратора.
+ * Подписчики "ЖЖ ИИ" глазами администратора.
  *
  * Список ведет сам сайт: человек подписывается и отписывается без участия
  * администратора. Удаление здесь нужно для двух случаев: почтовый сервер
  * сообщил, что такого ящика нет, или человек попросил убрать адрес письмом.
+ *
+ * В базе рассылки только адреса, которые человек сам подтвердил по ссылке из письма.
+ * Заявки без подтверждения показаны отдельно: в базу они не входят. Добавить адрес
+ * в базу отсюда нельзя.
  */
 export function DigestSubscribers() {
   const { code } = useSession();
@@ -57,18 +61,53 @@ export function DigestSubscribers() {
 
   if (!rows) return <p className="ui-support">Загружаю…</p>;
 
-  const confirmed = rows.filter((row) => row.status === "confirmed").length;
-  const pending = rows.length - confirmed;
+  const total = rows.filter((row) => row.status === "confirmed").length;
+  const asked = rows.length - total;
+  const confirmed = shown.filter((row) => row.status === "confirmed");
+  const waiting = shown.filter((row) => row.status !== "confirmed");
+
+  const line = (row: SubscriberRow) => (
+    <li key={row.email} className="card-flat px-5 py-4">
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="min-w-0 flex-1">
+          <span className="ui-title break-all">{row.email}</span>
+          <p className="ui-meta mt-1">
+            {row.status === "confirmed"
+              ? `Подтвержден ${day(row.confirmedAt)}`
+              : `Ждет подтверждения с ${day(row.createdAt)}`}
+          </p>
+        </div>
+        {asking === row.email ? (
+          <span className="flex gap-2">
+            <button
+              onClick={() => void remove(row.email)}
+              disabled={busy === row.email}
+              className="btn btn-glass ui-meta disabled:opacity-50"
+            >
+              {busy === row.email ? "Удаляю" : "Да, удалить"}
+            </button>
+            <button onClick={() => setAsking("")} className="btn btn-ghost ui-meta">
+              Оставить
+            </button>
+          </span>
+        ) : (
+          <button onClick={() => setAsking(row.email)} className="btn btn-ghost ui-meta">
+            Удалить
+          </button>
+        )}
+      </div>
+    </li>
+  );
 
   return (
     <div className="space-y-6">
       <section>
         <h2 className="ui-h2 mb-1">
-          Подписчики дайджеста <span className="text-muted-foreground">· {confirmed}</span>
+          Подписчики дайджеста <span className="text-muted-foreground">· {total}</span>
         </h2>
         <p className="measure ui-support">
-          Письмо получают только подтвержденные адреса.
-          {pending ? ` Ждут подтверждения: ${pending}.` : ""} Форма подписки открыта по адресу{" "}
+          В базе рассылки только адреса, которые подтвердили подписку по ссылке из письма. Форма
+          подписки открыта по адресу{" "}
           <a href="/digest" className="underline underline-offset-4">
             nowater.tech/digest
           </a>
@@ -94,46 +133,30 @@ export function DigestSubscribers() {
         ) : null}
       </section>
 
-      {shown.length ? (
-        <ul className="space-y-2.5">
-          {shown.map((row) => (
-            <li key={row.email} className="card-flat px-5 py-4">
-              <div className="flex flex-wrap items-center gap-4">
-                <div className="min-w-0 flex-1">
-                  <span className="ui-title break-all">{row.email}</span>
-                  <p className="ui-meta mt-1">
-                    {row.status === "confirmed"
-                      ? `Подтвержден ${day(row.confirmedAt)}`
-                      : `Ждет подтверждения с ${day(row.createdAt)}`}
-                  </p>
-                </div>
-                {asking === row.email ? (
-                  <span className="flex gap-2">
-                    <button
-                      onClick={() => void remove(row.email)}
-                      disabled={busy === row.email}
-                      className="btn btn-glass ui-meta disabled:opacity-50"
-                    >
-                      {busy === row.email ? "Удаляю" : "Да, удалить"}
-                    </button>
-                    <button onClick={() => setAsking("")} className="btn btn-ghost ui-meta">
-                      Оставить
-                    </button>
-                  </span>
-                ) : (
-                  <button onClick={() => setAsking(row.email)} className="btn btn-ghost ui-meta">
-                    Удалить
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+      {confirmed.length ? (
+        <ul className="space-y-2.5">{confirmed.map(line)}</ul>
       ) : (
         <p className="ui-support">
-          {rows.length ? "По этому запросу адресов нет" : "Пока никто не подписался"}
+          {total ? "По этому запросу адресов нет" : "Пока никто не подтвердил подписку"}
         </p>
       )}
+
+      {asked ? (
+        <section>
+          <h2 className="ui-h2 mb-1">
+            Заявки без подтверждения <span className="text-muted-foreground">· {asked}</span>
+          </h2>
+          <p className="measure ui-support">
+            Эти адреса в базу не входят и писем выпуска не получают. Заявка удаляется через{" "}
+            {PENDING_DAYS} дней, если человек не подтвердил адрес
+          </p>
+        </section>
+      ) : null}
+      {waiting.length ? (
+        <ul className="space-y-2.5">{waiting.map(line)}</ul>
+      ) : asked ? (
+        <p className="ui-support">По этому запросу адресов нет</p>
+      ) : null}
     </div>
   );
 }
