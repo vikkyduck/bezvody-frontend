@@ -12,6 +12,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,92 @@ def visible(markup: str) -> str:
     """Текст, который видит читатель: без тегов, с раскрытыми сущностями, пробелы схлопнуты."""
     inline = re.sub(r"</?(?:a|strong|span)\b[^>]*>", "", markup)  # ссылка и выделение не рвут фразу
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", inline)))
+
+
+# Замер карты выпуска на готовой странице в Chromium: что шире экрана, что вышло за строку плитки, какая строка
+# метки начинается с дефиса. Идет там, где есть node и Playwright с Chromium. Где их нет или браузер не запустился,
+# замер не проводится и тест пропускается: эти же тесты сервер запускает перед обновлением шлюза
+# (deploy/radar_update.py), и отсутствие браузера не должно останавливать обновление.
+MAP_WIDTHS = [320, 390, 475, 639, 640, 641, 700, 720, 760, 800, 818, 900, 930, 959, 960, 961, 1000, 1100, 1159, 1180, 1440]
+MAP_PROBE = r"""
+const { pathToFileURL } = require('url');
+
+function probe() {
+  const doc = document.documentElement;
+  const round = (x) => Math.round(x * 100) / 100;
+  // Строки текста: знак за знаком, строка определяется по вертикали знака.
+  function lines(el) {
+    const out = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let node;
+    while ((node = walker.nextNode())) {
+      for (let i = 0; i < node.nodeValue.length; i++) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const rect = range.getClientRects()[0];
+        if (!rect || (rect.width === 0 && /\s/.test(node.nodeValue[i]))) continue;
+        const middle = (rect.top + rect.bottom) / 2;
+        let line = out.find((x) => middle > x.top && middle < x.bottom);
+        if (!line) out.push(line = { top: rect.top, bottom: rect.bottom, right: rect.right, text: '' });
+        line.text += node.nodeValue[i];
+        line.right = Math.max(line.right, rect.right);
+      }
+    }
+    return out.sort((a, b) => a.top - b.top);
+  }
+  const bento = document.querySelector('.bento');
+  const row = {
+    wide: doc.scrollWidth - doc.clientWidth,
+    columns: bento ? getComputedStyle(bento).gridTemplateColumns.split(' ').length : 0,
+    tiles: 0, out: [], dash: [], figure: null,
+  };
+  for (const tile of document.querySelectorAll('.bento .tile')) {
+    row.tiles += 1;
+    const box = tile.getBoundingClientRect();
+    const style = getComputedStyle(tile);
+    const edge = box.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+    for (const part of tile.querySelectorAll('.tag, .t, .d, .v, .n')) {
+      const found = lines(part);
+      const right = Math.max(part.matches('.tag') ? part.getBoundingClientRect().right : -1e9, ...found.map((x) => x.right));
+      if (right - edge > 0.5) row.out.push({ part: part.className, over: round(right - edge), text: part.textContent.slice(0, 40) });
+      if (part.matches('.tag')) found.slice(1).forEach((x) => { if (/^\s*-/.test(x.text)) row.dash.push(x.text.slice(0, 40)); });
+      if (part.matches('.v')) row.figure = round(parseFloat(getComputedStyle(part).fontSize));
+    }
+  }
+  return row;
+}
+
+async function measure() {
+  let chromium;
+  try { ({ chromium } = require('playwright')); } catch (error) { return { skip: 'нет Playwright' }; }
+  let browser;
+  try { browser = await chromium.launch(); } catch (error) { return { skip: 'Chromium не запустился' }; }
+  try {
+    const [widths, ...files] = process.argv.slice(2);
+    const rows = [];
+    for (const file of files) {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      await page.goto(pathToFileURL(file).href);
+      await page.evaluate(() => document.fonts.ready);
+      const manrope = await page.evaluate(() => [...document.fonts].some((font) => font.family.includes('Manrope') && font.status === 'loaded'));
+      if (!manrope) return { skip: 'шрифт Manrope на странице не загрузился' };
+      for (const width of widths.split(',').map(Number)) {
+        await page.setViewportSize({ width, height: 900 });
+        rows.push({ page: file.replace(/^.*[\\/]/, ''), width, ...(await page.evaluate(probe)) });
+      }
+      await page.close();
+    }
+    return { rows };
+  } catch (error) {
+    return { skip: 'замер в Chromium оборвался: ' + String(error).slice(0, 200) };
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+measure().then((result) => console.log(JSON.stringify(result)));
+"""
 
 
 def fields(issue: dict) -> list[str]:
@@ -224,7 +311,7 @@ class RenderTest(unittest.TestCase):
         self.assertIn("<p>Контур&nbsp;- Доверие и&nbsp;защита сделок, идея фичи&nbsp;- одной строкой.</p>", page)
         self.assertIn('<p class="caption">активных продавцов Etsy&nbsp;- за&nbsp;третий квартал</p>', page)
         self.assertIn("<strong>Пример темы в два поля</strong>&nbsp;- разовый случай", page)
-        # В плитке цифры недели тире не привязано: на экране шириной 640 px строка в ней - 99 px.
+        # В плитке цифры недели тире не привязано: так решено 22.12.2026, тогда строка плитки на экране 640 px была 99 px.
         self.assertIn('<span class="d">активных продавцов Etsy - за&nbsp;третий квартал</span>', page)
         self.assertIn("довод для покупателя - Etsy закрепила право", visible(page))
         # Главный заголовок страницы набран крупнее заголовка письма: связку длиннее 12 знаков он не держит.
@@ -329,6 +416,110 @@ class RenderTest(unittest.TestCase):
         # Цифра недели и время чтения есть и на странице.
         self.assertIn('<div class="figure" id="figure">', page)
         self.assertRegex(visible(page), r"\d+ минут[аы]? чтения")
+
+    def test_issue_map_stands_in_two_columns_before_four(self):
+        # Решение Виктории от 01.01.2027: на экране 640-959 px карта выпуска стоит в две колонки, в четыре - с 960 px.
+        # Раньше четыре колонки начинались с 640 px. Строка малой плитки на таком экране была 99 px: цифра недели
+        # "от 4 990 рублей" выходила за край плитки, и страница выпуска 6 получала прокрутку вбок.
+        page = render.page(render.check(EXAMPLE))
+        css = page[page.index("<style>"):page.index("</style>")]
+        two, four = css.index("@media (min-width:640px){.bento"), css.index("@media (min-width:960px){.bento")
+        self.assertIn(".bento{grid-template-columns:repeat(2,1fr)}.tile-hero{grid-column:span 2;", css[two:four])
+        self.assertNotIn("repeat(4,1fr)", css[:four])
+        self.assertNotIn("grid-row", css[:four])
+        self.assertTrue(css[four:].startswith("@media (min-width:960px){.bento{grid-template-columns:repeat(4,1fr)}.tile-hero{grid-row:span 2}}"))
+        # Текст плитки переносится внутри плитки: слово длиннее строки делится по буквам. Рамка метки не шире строки.
+        tile = re.search(r"\.tile\{[^}]*\}", css).group(0)
+        for rule in ("min-width:0", "overflow-wrap:anywhere", "container-type:inline-size"):
+            self.assertIn(rule, tile)
+        tag = re.search(r"\.tag\{[^}]*\}", css).group(0)
+        for rule in ("display:inline-block", "max-width:100%", "overflow-wrap:anywhere"):
+            self.assertIn(rule, tag)
+        # Цифра недели в узкой плитке меньше: 21% ширины строки плитки, от 32 до 48 px.
+        # Браузер, который не знает единиц контейнера, берет первое значение - 48 px.
+        self.assertIn(".tile .v{font-size:48px;font-size:clamp(32px,21cqi,48px);", css)
+
+    def test_badge_line_does_not_start_with_a_dash(self):
+        # Метка стоит в плитке карты, где строка короче всего. Строка метки не начинается с тире: конец слова
+        # перед тире и само тире стоят в куске без переноса. Слова метки те же.
+        self.assertEqual(render._tag("первоисточник - исследование компании"),
+                         'первоисточ<span class="nb">ник&nbsp;-</span> исследование компании')
+        self.assertEqual(render._tag("вывод о риске - из одного издания"), 'вывод о ри<span class="nb">ске&nbsp;-</span> из одного издания')
+        # Дефис внутри слова: слово шире строки плитка делит по буквам, и такой перенос не встает перед дефисом.
+        self.assertEqual(render._tag("ИИ-агент, бизнес-модель"), '<span class="nb">ИИ-</span>агент, биз<span class="nb">нес-</span>модель')
+        # Метка без дефиса, дефис в начале и в конце метки и минус перед числом остаются как были.
+        for plain in ("Пример метки: площадка, дата", "- пункт", "слово -", "мороз -5 градусов"):
+            self.assertEqual(render._tag(plain), plain)
+        # Текст метки экранирован.
+        self.assertEqual(render._tag('<b> - "a&b"'), '<span class="nb">&lt;b&gt;&nbsp;-</span> &quot;a&amp;b&quot;')
+        # Метка стоит и в плитке карты, и над заголовком сигнала в тексте страницы.
+        issue = copy.deepcopy(EXAMPLE)
+        badge = "первоисточник - исследование компании, которая продает оптимизацию карточек"
+        issue["signals"][0]["badge"] = badge
+        page = render.page(render.check(issue))
+        marked = '<span class="tag">первоисточ<span class="nb">ник&nbsp;-</span> исследование компании, которая продает оптимизацию карточек</span>'
+        self.assertIn(f'<span class="tags">{marked}</span>', page)
+        self.assertIn(f'<p class="tags">{marked}</p>', page)
+        self.assertIn(badge, visible(page))
+        self.assertIn(".nb{white-space:nowrap}", page)
+
+    def test_long_word_with_hyphen_can_wrap_in_a_small_tile(self):
+        # Слову с дефисом перенос по дефису запрещен, и по буквам такое слово не делится. В малой плитке карты
+        # запрет держится для слова до 12 знаков: слово длиннее может оказаться шире строки плитки и выйти за край.
+        self.assertEqual(render._typo("Переход на ИИ-консультантов", compound=render.TILE_COMPOUND_LIMIT), "Переход на&nbsp;ИИ-консультантов")
+        self.assertEqual(render._typo("Допуск ИИ-агентов к чатам", compound=render.TILE_COMPOUND_LIMIT),
+                         'Допуск <span style="white-space:nowrap;">ИИ-агентов</span> к&nbsp;чатам')
+        issue = copy.deepcopy(EXAMPLE)
+        issue["main_signal"]["title"] = "Площадки готовят ИИ-консультантов"
+        issue["signals"][0]["title"] = "Продавцы переходят на ИИ-консультантов"
+        issue["signals"][1]["title"] = "Допуск ИИ-агентов к чатам"
+        page = render.page(render.check(issue))
+        self.assertIn('<span class="t">Продавцы переходят на&nbsp;ИИ-консультантов</span>', page)
+        self.assertIn('<span class="t">Допуск <span style="white-space:nowrap;">ИИ-агентов</span> к&nbsp;чатам</span>', page)
+        # В большой плитке и в заголовке раздела слово стоит целиком, как раньше.
+        self.assertIn('<span class="t">Площадки готовят <span style="white-space:nowrap;">ИИ-консультантов</span></span>', page)
+        self.assertIn('<h2>Продавцы переходят на&nbsp;<span style="white-space:nowrap;">ИИ-консультантов</span></h2>', page)
+
+    @unittest.skipUnless(shutil.which("node"), "нужен node")
+    def test_issue_map_fits_the_screen_in_chromium(self):
+        # Три дефекта страницы от 22.12.2026 видны только в браузере: страница шире экрана, текст за краем плитки,
+        # строка метки с дефиса. Замер идет на примере выпуска и на выпуске с длинной меткой, длинными словами
+        # и цифрой недели в крайней правой плитке.
+        long = copy.deepcopy(EXAMPLE)
+        long["signals"].append({**copy.deepcopy(long["signals"][1]), "title": "Мультиплощадочные продавцы торгуют с ИИ-консультантами"})
+        long["signals"][0]["title"] = "Площадки проверяют подлинность маркированных товаров, доказательств нет"
+        for signal in long["signals"]:
+            signal["badge"] = "первоисточник - исследование компании, которая продает оптимизацию карточек"
+        long["signals"][1]["badge"] = "объявление eBay UK и справка OpenAI, вывод о риске - из одного издания"
+        long["figure"]["caption"] = "рекомендательных алгоритмов площадки - за третий квартал"
+        long["table"].append(copy.deepcopy(long["table"][-1]))
+        pages = {"example.html": render.page(render.check(EXAMPLE)), "long.html": render.page(render.check(long))}
+        with tempfile.TemporaryDirectory() as folder:
+            files = []
+            for name, markup in pages.items():
+                (Path(folder) / name).write_text(markup, encoding="utf-8")
+                files.append(str(Path(folder) / name))
+            try:
+                done = subprocess.run([shutil.which("node"), "--input-type=commonjs", "-", ",".join(map(str, MAP_WIDTHS)), *files],
+                                      input=MAP_PROBE, text=True, capture_output=True, timeout=180)
+            except subprocess.TimeoutExpired:
+                self.skipTest("замер в Chromium не уложился в 180 секунд")
+        try:
+            report = json.loads(done.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            self.skipTest("замер в Chromium не запустился: " + done.stderr.strip()[-200:])
+        if "skip" in report:
+            self.skipTest(report["skip"])
+        self.assertEqual(len(report["rows"]), len(pages) * len(MAP_WIDTHS))
+        for row in report["rows"]:
+            with self.subTest(page=row["page"], width=row["width"]):
+                self.assertEqual(row["tiles"], 5)
+                self.assertEqual(row["columns"], 1 if row["width"] < 640 else 2 if row["width"] < 960 else 4)
+                self.assertLessEqual(row["wide"], 0, "страница шире экрана")
+                self.assertEqual(row["out"], [], "текст вышел за строку плитки")
+                self.assertEqual(row["dash"], [], "строка метки начинается с дефиса")
+                # Цифра недели меньше 48 px только в плитке со строкой уже 229 px: на экране 960-1158 px.
+                self.assertEqual(row["figure"] < 48, 960 <= row["width"] <= 1158)
 
     def test_page_keeps_sections_for_links(self):
         page = render.page(render.check(EXAMPLE))
