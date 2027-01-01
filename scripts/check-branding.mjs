@@ -148,7 +148,7 @@ const allAliases = [...nginx.matchAll(/\balias\s+([^;\s]+\.html)\s*;/g)].map(mat
 // Еженедельный AI-радар: один адрес по шаблону, страницы кладет шлюз nowater-radar (radar/README.md).
 const weekly = allAliases.filter(alias => alias.includes("$"))
 const aliases = allAliases.filter(alias => !alias.includes("$"))
-// Выпуски "Дайджеста ИИ" - второй адрес по шаблону, страницы кладет шлюз nowater-digest (digest/README.md).
+// Выпуски рассылки "ЖЖ ИИ" - второй адрес по шаблону, страницы кладет шлюз nowater-digest (digest/README.md).
 const templateAliases = ["/var/www/nowater-reports/radar/avito-goods-$1.html", "/var/www/nowater-reports/digest/$1.html"]
 for (const alias of weekly) check(templateAliases.includes(alias), `Unexpected template report alias: ${alias}`)
 for (const alias of templateAliases) check(weekly.includes(alias), `Template report alias is missing: ${alias}`)

@@ -1,12 +1,12 @@
 /**
- * Список подписчиков "Дайджеста ИИ" на диске. Только сервер: модуль подключается
+ * Список подписчиков "ЖЖ ИИ" на диске. Только сервер: модуль подключается
  * динамически изнутри серверных функций, иначе node:fs поедет в браузерный бандл.
  *
  * Список лежит не в BV_DATA_DIR и не в PostgreSQL, а в своей папке: его читает
  * шлюз рассылки (пользователь radar), которому остальные данные платформы закрыты.
  * Папку на сервере создает deploy/setup-digest.sh с нужными правами. Письма сайт
  * не отправляет и пароля почты не знает: он кладет в очередь outbox адрес и ключ,
- * а письмо подтверждения с постоянным текстом отправляет шлюз.
+ * а письмо подтверждения и приветственное письмо с постоянным текстом отправляет шлюз.
  *
  * Файлов два. subscribers.json - база рассылки: в ней только адреса, которые человек сам
  * подтвердил по ссылке из письма (решение Виктории от 01.01.2027). Ее читает шлюз.
@@ -15,6 +15,8 @@
  */
 import {
   BACKUP_DAYS,
+  NEED_DATA_CONSENT,
+  NEED_MAIL_CONSENT,
   PENDING_DAYS,
   REQUESTS_PER_HOUR,
   addressHint,
@@ -24,6 +26,7 @@ import {
   joinStore,
   looksLikeKey,
   moscowDay,
+  ownerOf,
   rows,
   subscribe,
   tidy,
@@ -170,13 +173,22 @@ function locked<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Адрес и ключ для письма подтверждения. Файл появляется целиком: шлюз читает только *.json. */
-async function enqueue(letter: { to: string; key: string }, now: number): Promise<string> {
+/**
+ * Адрес и ключ для письма из очереди. Файл появляется целиком: шлюз читает только готовые имена.
+ * У заявки на письмо подтверждения окончание json, у заявки на приветственное письмо - welcome.
+ * Прежний шлюз читает только *.json: приветствие он не примет за заявку и не отправит по нему
+ * письмо подтверждения второй раз.
+ */
+async function enqueue(
+  letter: { to: string; key: string },
+  now: number,
+  kind: "json" | "welcome" = "json",
+): Promise<string> {
   const { rename, writeFile } = await import("node:fs/promises");
   const name = `${dir()}/outbox/${now}-${crypto.randomUUID()}`;
   await writeFile(`${name}.tmp`, JSON.stringify(letter), { encoding: "utf8", mode: 0o640 });
-  await rename(`${name}.tmp`, `${name}.json`);
-  return `${name}.json`;
+  await rename(`${name}.tmp`, `${name}.${kind}`);
+  return `${name}.${kind}`;
 }
 
 // ── Ограничение частоты ───────────────────────────────────────────────────────
@@ -218,7 +230,7 @@ function failure(error: unknown): DigestAnswer {
  * адреса: по форме нельзя узнать, есть ли чужой адрес в списке.
  */
 export async function subscribeRequest(
-  data: { email?: unknown; consent?: unknown; trap?: unknown },
+  data: { email?: unknown; consent?: unknown; mailing?: unknown; trap?: unknown },
   ip: string,
   now = Date.now(),
 ): Promise<DigestAnswer> {
@@ -226,8 +238,9 @@ export async function subscribeRequest(
   if (String(data.trap ?? "").trim()) return { ok: true };
   const email = cleanEmail(data.email);
   if (!email) return { ok: false, error: addressHint(data.email) };
-  if (data.consent !== true)
-    return { ok: false, error: "Для подписки нужно согласие на обработку адреса" };
+  // Две отметки формы, обе ставит сам человек: без любой из них заявка не записывается.
+  if (data.consent !== true) return { ok: false, error: NEED_DATA_CONSENT };
+  if (data.mailing !== true) return { ok: false, error: NEED_MAIL_CONSENT };
   if (!allowed("subscribe", ip, now)) return { ok: false, error: TOO_OFTEN };
 
   try {
@@ -261,7 +274,11 @@ function randomKey(): string {
   return Buffer.from(bytes).toString("base64url");
 }
 
-/** Подтверждение по ссылке из письма. */
+/**
+ * Подтверждение по ссылке из письма. После первого подтверждения в очередь встает приветственное
+ * письмо. Сначала база, потом письмо: шлюз отправляет приветствие только адресу, который уже
+ * есть в базе. Если заявка на приветствие не записалась, подписка все равно оформлена.
+ */
 export async function confirmRequest(key: unknown, now = Date.now()): Promise<DigestAnswer> {
   const stale = "Ссылка уже не действует. Подписку можно оформить заново";
   if (!looksLikeKey(key)) return { ok: false, error: stale };
@@ -271,6 +288,7 @@ export async function confirmRequest(key: unknown, now = Date.now()): Promise<Di
       const before = await read(now);
       const next = confirm(before.store, key, now);
       if (next.store !== before.store) await save(next.store, before, now);
+      if (next.welcome) await enqueue(next.welcome, now, "welcome").catch(console.error);
       return next.ok ? { ok: true as const } : { ok: false as const, error: stale };
     });
   } catch (error) {
@@ -278,7 +296,33 @@ export async function confirmRequest(key: unknown, now = Date.now()): Promise<Di
   }
 }
 
-/** Отписка по личной ссылке из письма. Повторная отписка - тоже успех. */
+/** Ответ страницы отписки по ссылке: ask - отписывает кнопка, а не сам переход. */
+export type OffAnswer = DigestAnswer | { ok: true; ask: true };
+
+/**
+ * Отписка самим переходом по ссылке из письма: одно нажатие, как обещано на странице подписки.
+ * Так отписывается только подтвержденный адрес. Заявку, которая ждет подтверждения, переход не
+ * удаляет: ссылки из письма подтверждения открывают и почтовые роботы, а удаленную заявку
+ * человек уже не подтвердит. Для заявки страница оставляет кнопку.
+ */
+export async function unsubscribeAtOnce(key: unknown, now = Date.now()): Promise<OffAnswer> {
+  if (!looksLikeKey(key)) return { ok: false, error: "Ссылка отписки повреждена" };
+  try {
+    return await locked(async () => {
+      await ready();
+      const before = await read(now);
+      if (ownerOf(before.store, key) === "pending")
+        return { ok: true as const, ask: true as const };
+      const next = unsubscribe(before.store, { key });
+      if (next.removed) await save(next.store, before, now);
+      return { ok: true as const };
+    });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Отписка кнопкой на странице по личной ссылке из письма. Повторная отписка - тоже успех. */
 export async function unsubscribeByKey(key: unknown, now = Date.now()): Promise<DigestAnswer> {
   if (!looksLikeKey(key)) return { ok: false, error: "Ссылка отписки повреждена" };
   try {
@@ -353,7 +397,7 @@ async function dropOldRequests(now: number): Promise<void> {
   const box = `${dir()}/outbox`;
   const edge = now - PENDING_DAYS * 24 * 3600 * 1000;
   for (const name of await readdir(box).catch(() => [] as string[])) {
-    const queuedAt = Number(/^(\d+)-.+\.(?:json|tmp)$/.exec(name)?.[1]);
+    const queuedAt = Number(/^(\d+)-.+\.(?:json|welcome|tmp)$/.exec(name)?.[1]);
     if (queuedAt && queuedAt <= edge) await unlink(`${box}/${name}`).catch(() => undefined);
   }
 }

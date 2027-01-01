@@ -47,7 +47,8 @@ def _address(value: str) -> bool:
 
 def settings(raw: str) -> dict:
     """Настройки из потока ввода. В файл идут только известные поля, адреса приведены к строчным буквам.
-    reply_to и copy записываются, только если отличаются от адреса отправителя."""
+    reply_to и copy записываются, только если отличаются от адреса отправителя. contact - личный ящик автора,
+    который называет приветственное письмо: он записывается, если назван."""
     try:
         data = json.loads(raw)
     except ValueError as error:
@@ -79,6 +80,11 @@ def settings(raw: str) -> dict:
             if not _address(value):
                 raise Refused(f"{what} не похож на адрес почты")
             mail[key] = value
+    contact = text("contact").lower()
+    if contact:
+        if not _address(contact):
+            raise Refused("личный ящик автора не похож на адрес почты")
+        mail["contact"] = contact
     return mail
 
 
@@ -140,6 +146,10 @@ def main(argv: list[str], read: Callable[[int], str] | None = None, target: Path
             shutil.rmtree(stage, ignore_errors=True)
     print(f"Почта дайджеста записана: {mail['from']} через {mail['host']}:{mail['port']}. Сервер принял вход и адрес отправителя.")
     print(f"Ответы подписчиков идут на {mail.get('reply_to') or mail['from']}, контрольная копия и итог отправки - на {mail.get('copy') or mail['from']}.")
+    if mail.get("contact"):
+        print(f"Приветственное письмо называет личный ящик автора: {mail['contact']}.")
+    else:
+        print("Личный ящик автора не назван: абзаца о нем в приветственном письме не будет.")
     print("Если почта дайджеста стояла на паузе после отказа прежнего ящика, снимите ее: deploy/setup-digest.sh --resume")
     print("Проверка шла без письма. Настоящее письмо покажет подписка своим адресом на https://nowater.tech/digest")
     return 0

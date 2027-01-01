@@ -1,4 +1,4 @@
-"""Тесты сборщика "Дайджеста ИИ": digest/render.py.
+"""Тесты сборщика выпуска "ЖЖ ИИ": digest/render.py.
 
     python3 -m unittest discover -s tests -p 'test_*.py'
 """
@@ -73,7 +73,7 @@ class DigestRenderTest(unittest.TestCase):
         # Время отправки не названо: следующий день после конца периода, 12:00 по Москве. Это суббота.
         self.assertEqual(issue["send_at"], "2027-01-09T12:00:00+03:00")
         letter = render.mail(issue)
-        self.assertEqual(letter["subject"], "Дайджест ИИ: Пример темы выпуска о главной возможности")
+        self.assertEqual(letter["subject"], "ЖЖ ИИ: Пример темы выпуска о главной возможности")
         self.assertEqual((letter["number"], letter["url"], letter["send_at"]), (7, URL, issue["send_at"]))
 
     def test_gateway_accepts_the_letter_as_it_is(self):
@@ -144,12 +144,12 @@ class DigestRenderTest(unittest.TestCase):
         markup = render.mail(render.check(EXAMPLE))["html"]
         letter = markup[markup.index("<table", markup.index("max-width:600px")):]
         shown = visible(letter)
-        self.assertRegex(shown, r"NOWATER\.TECH Дайджест ИИ Выпуск 7 2-8 января 1 минута чтения Суть Пример сути выпуска одной фразой о том, "
+        self.assertRegex(shown, r"NOWATER\.TECH ЖЖ ИИ Выпуск 7 2-8 января 1 минута чтения Суть Пример сути выпуска одной фразой о том, "
                                 r"что теперь можно сделать в нейросетях 01 Сверить договор с приложениями 02 Таблица из снимка экрана")
         self.assertIn("Цифра выпуска до 30 файлов в одном запросе на бесплатном тарифе Пример фразы о том, что эта цифра значит для читателя "
                       "Запрос для пробы Сверь договор с приложениями и покажи расхождения таблицей Еще 3 возможности 02", shown)
         self.assertTrue(shown.rstrip().endswith("Весь выпуск на сайте → Виктория Уткина NOWATER.TECH "
-                                                "Вы получили это письмо, потому что подписались на Дайджест ИИ на сайте nowater.tech Отписаться от рассылки"))
+                                                "Вы получили это письмо, потому что подписались на ЖЖ ИИ на сайте nowater.tech Отписаться от рассылки"))
         # Ссылок две: кнопка на страницу выпуска и отписка.
         self.assertEqual(re.findall(r'href="([^"]+)"', markup), [URL, UNSUBSCRIBE])
         # Три цвета текста без серого, пять размеров шрифта, только таблицы разметки.
@@ -197,6 +197,17 @@ class DigestRenderTest(unittest.TestCase):
         issue = copy.deepcopy(EXAMPLE)
         issue["send_at"] = "2027-01-10T12:00:00+03:00"
         self.assertEqual(render.mail(render.check(issue))["send_at"], "2027-01-10T12:00:00+03:00")
+
+    def test_issue_for_a_month_goes_out_on_the_28th(self):
+        """Решение Виктории от 01.01.2027: выпуск раз в месяц, 28-го числа. Период - с 28-го по 27-е число."""
+        issue = copy.deepcopy(EXAMPLE)
+        issue["period"] = {"from": "2026-12-28", "to": "2027-01-27"}
+        self.assertEqual(render.mail(render.check(issue))["send_at"], "2027-01-28T12:00:00+03:00")
+        # Самый длинный такой период - 31 день подряд. На день длиннее сборщик уже не принимает.
+        issue["period"] = {"from": "2027-07-28", "to": "2027-08-27"}
+        self.assertEqual(render.check(issue)["send_at"], "2027-08-28T12:00:00+03:00")
+        self.assertIn("period: конец периода раньше начала или период длиннее 31 дня",
+                      broken(lambda i: i["period"].update({"from": "2027-07-27", "to": "2027-08-28"})))
 
     def test_sample_from_the_research_prompt_is_built_as_it_is(self):
         """Исследование пишет выпуск по образцу из своей инструкции: сборщик должен принимать этот образец."""

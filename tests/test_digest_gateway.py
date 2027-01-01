@@ -1,4 +1,4 @@
-"""Тесты шлюза "Дайджеста ИИ": deploy/digest_gateway.py.
+"""Тесты шлюза рассылки "ЖЖ ИИ": deploy/digest_gateway.py.
 
     python3 -m unittest discover -s tests -p 'test_*.py'
 
@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import html
 import importlib.util
 import io
 import json
@@ -329,10 +330,16 @@ class GatewayTest(unittest.TestCase):
         self.queue("3.json", "{")
         self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 2")
         (to, message), = self.mail.sent
-        self.assertEqual((to, message["To"], message["Subject"]), ("new@example.com", "new@example.com", "Подтвердите подписку на Дайджест ИИ"))
+        self.assertEqual((to, message["To"], message["Subject"]), ("new@example.com", "new@example.com", "Подтвердите подписку на ЖЖ ИИ"))
         link = "https://nowater.tech/digest/podtverzhdenie?k=" + "N" * 24
-        self.assertIn(link, message.get_body(("plain",)).get_content())
-        self.assertIn(f'href="{link}"', message.get_body(("html",)).get_content())
+        plain, page = message.get_body(("plain",)).get_content(), message.get_body(("html",)).get_content()
+        self.assertIn(link, plain)
+        self.assertIn(f'href="{link}"', page)
+        # Решение Виктории от 01.01.2027: рассылка называется "ЖЖ ИИ" и выходит раз в месяц, 28-го числа.
+        shown = html.unescape(re.sub(r"<[^>]+>", " ", page)).replace("\xa0", " ")
+        for body in (plain, shown):
+            self.assertIn("Письмо приходит 28-го числа каждого месяца", body)
+            self.assertNotRegex(body, r"Дайджест|раз в неделю|суббот")
         self.assertEqual(list(box.glob("*.json")), [])
         self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
 
@@ -892,10 +899,15 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(gateway.ledger(self.paths, "7")["boris@example.com"], "sending")
 
     def test_own_words_of_the_gateway_follow_the_text_rules(self):
-        message = gateway.confirmation({"from": "vu@example.com", "name": "Виктория Уткина"}, "new@example.com", "N" * 24)
-        for part in (message.get_body(("plain",)).get_content(), message.get_body(("html",)).get_content()):
-            for mark in ("ё", "—", "–", "«", "»", "помощ", "помога"):
-                self.assertNotIn(mark, part)
+        mail = {"from": "vu@example.com", "name": "Виктория Уткина", "contact": "author@example.com"}
+        self.addCleanup(setattr, gateway, "TASK_FORM", gateway.TASK_FORM)
+        gateway.TASK_FORM = "https://forms.example.com/task"
+        for message in (gateway.confirmation(mail, "new@example.com", "N" * 24), gateway.welcome(mail, "new@example.com", "N" * 24, URL)):
+            text, page = self.parts(message)
+            # Слова письма: текст и то, что человек видит в верстке. Точка с запятой в самой разметке - не слова.
+            for part in (text, self.shown(page)):
+                for mark in ("ё", "—", "–", "«", "»", ";", "помощ", "помога"):
+                    self.assertNotIn(mark, part)
 
     def test_confirmation_letter_has_an_unsubscribe_link_in_its_footer(self):
         """Ссылка отписки стоит в подвале каждого письма: решение Виктории от 01.01.2027."""
@@ -926,6 +938,203 @@ class GatewayTest(unittest.TestCase):
         # Оформление прежнее: три цвета и те же размеры шрифта.
         self.assertEqual(set(re.findall(r"#[0-9A-Fa-f]{6}", page)), {"#131417", "#EEF2F8", "#E4A9CE"})
         self.assertEqual(set(re.findall(r"font-size:(\d+)px", page)), {"13", "17", "26"})
+
+    # ---------- приветственное письмо ----------
+
+    # Текст Виктории от 01.01.2027, слово в слово. Под абзацем о форме и под подписями ссылок стоят адреса.
+    WELCOME_TEXT = """Здравствуйте,
+Спасибо за доверие и подписку на "ЖЖ ИИ". Выпуски выходят каждое 28-е число месяца
+
+Если у вас есть рабочая задача для ИИ, заполните форму, и в следующих выпусках я предложу решение на обезличенный запрос
+https://forms.example.com/task
+
+Идеи, вопросы и комментарии присылайте на мой личный ящик author@example.com
+
+Мне ценно каждое письмо, ведь в этом и есть смысл ЖЖ: живой обмен опытом и мнениями
+До скорого!
+
+Виктория Уткина
+Владелица бюро "Без Воды"
+
+Пример выпуска
+https://nowater.tech/digest/7
+
+Отписаться в 1 клик
+https://nowater.tech/digest/otpiska?k=AAAAAAAAAAAAAAAAAAAAAAAA
+"""
+
+    def hello(self, n: int, name: str = "anna", key: str = "") -> str:
+        """Заявка сайта на приветственное письмо: файл с окончанием welcome в той же очереди."""
+        address = f"{name}@example.com"
+        self.queue(f"{n}.welcome", json.dumps({"to": address, "key": key or KEYS[address]}))
+        return address
+
+    def greetings(self) -> list[str]:
+        return sorted(path.name for path in (self.paths.site / "outbox").glob("*.welcome"))
+
+    @staticmethod
+    def parts(message) -> tuple[str, str]:
+        return message.get_body(("plain",)).get_content(), message.get_body(("html",)).get_content()
+
+    @staticmethod
+    def shown(page: str) -> str:
+        """Слова верстки, как их видит человек: без разметки, абзац и перенос строки дают пробел."""
+        body = re.sub(r"<br>|</p>", " ", page.split("</head>")[1])
+        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", body)).replace("\xa0", " ")).strip()
+
+    def test_welcome_letter_carries_the_words_of_the_owner(self):
+        """Приветственное письмо после подтверждения подписки: текст Виктории от 01.01.2027, шлюз добавляет только ссылки."""
+        self.addCleanup(setattr, gateway, "TASK_FORM", gateway.TASK_FORM)
+        gateway.TASK_FORM = "https://forms.example.com/task"
+        mail = {"from": "digest@news.example.com", "name": "Виктория Уткина", "contact": "author@example.com"}
+        key = KEYS["anna@example.com"]
+        message = gateway.welcome(mail, "anna@example.com", key, URL)
+        off = f"{UNSUBSCRIBE}?k={key}"
+        self.assertEqual((message["Subject"], message["To"]), ("ЖЖ ИИ: подписка подтверждена", "anna@example.com"))
+        text, page = self.parts(message)
+        self.assertEqual(text, self.WELCOME_TEXT)
+        # В верстке те же слова в том же порядке. Своих слов шлюз не добавляет: сверху имя сайта, между ссылками черта.
+        words = [line for line in self.WELCOME_TEXT.splitlines() if line and not line.startswith("https://")]
+        self.assertEqual(self.shown(page), "NOWATER.TECH " + " ".join(words[:-2]) + " Пример выпуска | Отписаться в 1 клик")
+        # Ссылок четыре, по порядку текста: форма, личный ящик, пример выпуска, отписка.
+        self.assertEqual(re.findall(r'href="([^"]+)"', page), ["https://forms.example.com/task", "mailto:author@example.com", URL, off])
+        for words_of_link in ("заполните форму", "author@example.com", "Пример выпуска", "Отписаться в&nbsp;1&nbsp;клик"):
+            self.assertIn(f">{words_of_link}</a>", page)
+        self.assertNotIn("{", page.split("</head>")[1])
+        # Почтовая программа показывает свою кнопку отписки. Письмо личное: рассылкой оно не помечено.
+        self.assertEqual((message["List-Unsubscribe"], message["List-Unsubscribe-Post"]), (f"<{off}>", "List-Unsubscribe=One-Click"))
+        self.assertEqual((message["Precedence"], message["List-Id"]), (None, None))
+        # Оформление как у письма подтверждения: три цвета, верстка без картинок и скриптов.
+        self.assertEqual(set(re.findall(r"#[0-9A-Fa-f]{6}", page)), {"#131417", "#EEF2F8", "#E4A9CE"})
+        self.assertEqual(set(re.findall(r"font-size:(\d+)px", page)), {"13", "17"})
+        self.assertNotRegex(page, r"<img|<script|<style|<link|@import|url\(")
+
+    def test_welcome_letter_keeps_only_the_parts_that_are_ready(self):
+        """Пока нет формы для задач, выпуска для примера и личного ящика в настройках, письмо эти части пропускает."""
+        self.addCleanup(setattr, gateway, "TASK_FORM", gateway.TASK_FORM)
+        gateway.TASK_FORM = ""
+        key = KEYS["anna@example.com"]
+        off = f"{UNSUBSCRIBE}?k={key}"
+        text, page = self.parts(gateway.welcome({"from": "vu@example.com", "name": "Виктория Уткина"}, "anna@example.com", key))
+        self.assertEqual(text, "\n".join([
+            "Здравствуйте,", 'Спасибо за доверие и подписку на "ЖЖ ИИ". Выпуски выходят каждое 28-е число месяца', "",
+            "Мне ценно каждое письмо, ведь в этом и есть смысл ЖЖ: живой обмен опытом и мнениями", "До скорого!", "",
+            "Виктория Уткина", 'Владелица бюро "Без Воды"', "", "Отписаться в 1 клик", off, ""]))
+        self.assertEqual(re.findall(r'href="([^"]+)"', page), [off])
+        for absent in ("форму", "личный ящик", "Пример выпуска", "|", "vu@example.com"):
+            self.assertNotIn(absent, self.shown(page))
+
+    def test_welcome_goes_once_and_only_to_an_address_from_the_base(self):
+        self.hello(1)                          # подтвержденный адрес со своим ключом
+        self.hello(2, "vera")                  # адрес есть в файле сайта, но не подтвержден
+        self.hello(3, "boris", key="X" * 24)   # ключ не тот, что в базе
+        self.queue("4.welcome", json.dumps({"to": "stranger@example.com", "key": "N" * 24}))
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 3, приветственные письма: отправлено 1")
+        (to, message), = self.mail.sent
+        self.assertEqual((to, message["To"], message["Subject"]), ("anna@example.com", "anna@example.com", "ЖЖ ИИ: подписка подтверждена"))
+        self.assertEqual(self.greetings(), [])
+        self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
+        # Адресов, которым приветствие не ушло, в журнале шлюза нет.
+        journal = (self.paths.state / "log").read_text(encoding="utf-8")
+        for address in ("anna@example.com", "vera@example.com", "boris@example.com", "stranger@example.com"):
+            self.assertNotIn(address, journal)
+
+    def test_welcome_waits_while_the_base_cannot_be_read(self):
+        (self.paths.site / "subscribers.json").write_text("{")
+        self.hello(1)
+        self.request(2)
+        # По базе шлюз сверяет адрес приветствия. Письмо подтверждения от базы не зависит и уходит.
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 0, ждут своей очереди: 1")
+        self.assertEqual((self.mail.to(), self.greetings()), (["new2@example.com"], ["1.welcome"]))
+        self.people(anna="confirmed")
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 0, приветственные письма: отправлено 1")
+
+    def test_welcome_letters_count_as_letters_to_subscribers(self):
+        """Суточные лимиты ящика от приветственных писем не растут: они идут в общий счет с письмами выпуска."""
+        for name in ("WELCOME_PER_DAY", "ISSUE_PER_DAY"):
+            self.addCleanup(setattr, gateway, name, getattr(gateway, name))
+        gateway.WELCOME_PER_DAY = 1
+        self.hello(1)
+        self.hello(2, "boris")
+        self.request(3)
+        # Свой лимит приветствий исчерпан на первом письме. Письмо подтверждения от него не зависит.
+        self.assertEqual(self.run_gateway("outbox"),
+                         "письма со ссылкой подтверждения: отправлено 1, отброшено 0, приветственные письма: отправлено 1, ждут своей очереди: 1")
+        self.assertEqual(self.mail.to(), ["anna@example.com", "new3@example.com"])
+        self.assertEqual([gateway.spent(self.paths, self.clock, kind) for kind in ("welcome", "issue", "confirm")], [1, 1, 1])
+        # Общий счет: выпуску в этот день достается на одно письмо меньше.
+        gateway.WELCOME_PER_DAY, gateway.ISSUE_PER_DAY = 40, 2
+        self.prepare()
+        self.clock = NOON + 60
+        self.assertIn("отправлено сейчас: 1, всего: 1 из 2. Суточный лимит ящика исчерпан", self.run_gateway("send 7", letter()))
+        # И наоборот: после писем выпуска приветствие ждет следующих суток.
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 0, ждут своей очереди: 1")
+        self.assertEqual(self.greetings(), ["2.welcome"])
+        self.clock += 24 * 3600
+        self.assertIn("приветственные письма: отправлено 1", self.run_gateway("outbox"))
+        # Предел ящика в сутки прежний: письма подписчикам и письма подтверждения.
+        self.assertEqual((gateway.CONFIRM_PER_DAY, gateway.WELCOME_PER_DAY), (40, 40))
+
+    def test_welcome_requests_keep_the_two_day_term(self):
+        self.hello(1)
+        self.clock += gateway.OUTBOX_MAX_AGE + 60
+        self.assertEqual(self.run_gateway("tidy"), "сроки хранения проверены")
+        self.assertEqual((self.greetings(), self.mail.sent), ([], []))
+
+    def test_refused_welcome_is_dropped_and_stays_in_the_journal_of_the_gateway(self):
+        self.hello(1)
+        self.mail.plan["anna@example.com"] = gateway.Refused(550, b"5.1.1 <anna@example.com> no such user")
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 1")
+        entries = [json.loads(line) for line in (self.paths.state / "log").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([entry["action"] for entry in entries], ["welcome-refused", "outbox"])
+        self.assertEqual(self.greetings(), [])
+
+    def test_sample_link_needs_a_named_and_published_issue(self):
+        self.addCleanup(setattr, gateway, "SAMPLE_ISSUE", gateway.SAMPLE_ISSUE)
+        gateway.SAMPLE_ISSUE = 0
+        self.assertEqual(gateway.sample_page(self.paths), "")  # выпуск не назван
+        gateway.SAMPLE_ISSUE = 7
+        self.assertEqual(gateway.sample_page(self.paths), "")  # выпуск назван, но страницы на сайте нет
+        self.hello(1)
+        self.run_gateway("outbox")
+        self.run_gateway("publish 7", PAGE)
+        self.hello(2, "boris")
+        self.run_gateway("outbox")
+        (_, first), (_, second) = self.mail.sent
+        self.assertEqual([URL in "".join(self.parts(message)) for message in (first, second)], [False, True])
+        self.assertIn(f'<a href="{URL}"', self.parts(second)[1])
+
+    def test_personal_mailbox_of_the_author_comes_from_the_mail_settings(self):
+        """Личный ящик автора записан в настройках почты на сервере: в репозитории его нет."""
+        (self.paths.config / gateway.OWN_MAIL).write_text(json.dumps({**self.OWN, "contact": "author@example.com"}))
+        self.hello(1)
+        self.run_gateway("outbox")
+        text, page = self.parts(self.mail.sent[0][1])
+        self.assertIn("Идеи, вопросы и комментарии присылайте на мой личный ящик author@example.com\n", text)
+        self.assertIn('href="mailto:author@example.com"', page)
+        # Без этой строки в настройках абзаца нет: адрес отправителя и адрес для ответов личным ящиком шлюз не называет.
+        (self.paths.config / gateway.OWN_MAIL).write_text(json.dumps(self.OWN))
+        self.hello(2, "boris")
+        self.run_gateway("outbox")
+        text, page = self.parts(self.mail.sent[1][1])
+        for address in ("личный ящик", "vu@example.com", "owner@example.com", "mailto:"):
+            self.assertNotIn(address, text + page)
+        # В коде шлюза адресов почты нет совсем.
+        source = (ROOT / "deploy" / "digest_gateway.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", source), [])
+
+    def test_welcome_settings_agree_with_the_site(self):
+        site = (ROOT / "src" / "lib" / "digest.ts").read_text(encoding="utf-8")
+        # Ссылка "Пример выпуска" на странице подписки и в письме ведет на один выпуск.
+        self.assertIn(f"export const SAMPLE_ISSUE: number = {gateway.SAMPLE_ISSUE};", site)
+        # День выпуска в письме тот же, что у сайта.
+        self.assertIn("export const ISSUE_DAY = 28;", site)
+        self.assertIn("каждое 28-е число месяца", gateway.WELCOME_THANKS)
+        # Форма для задач - пусто или адрес с шифрованием.
+        self.assertRegex(gateway.TASK_FORM, r"^(https://[^\s\"<>]+)?$")
+        # Сайт кладет заявку на приветствие с тем же окончанием, которое читает шлюз.
+        store = (ROOT / "src" / "lib" / "server-digest-store.ts").read_text(encoding="utf-8")
+        self.assertIn(f'enqueue(next.welcome, now, "{gateway.WELCOME[1:]}")', store)
 
     OWN = {"host": "smtp.service.example", "port": 587, "user": "api-user", "password": "y", "from": "digest@news.example.com",
            "name": "Digest", "reply_to": "vu@example.com", "copy": "owner@example.com"}
@@ -973,7 +1182,7 @@ class GatewayTest(unittest.TestCase):
         own = self.paths.config / gateway.OWN_MAIL
         self.run_gateway("publish 7", PAGE)
         for content in ("{", json.dumps({**self.OWN, "password": ""}), json.dumps({**self.OWN, "copy": "не адрес"}),
-                        json.dumps({**self.OWN, "from": "digest"}), json.dumps([self.OWN])):
+                        json.dumps({**self.OWN, "contact": "не адрес"}), json.dumps({**self.OWN, "from": "digest"}), json.dumps([self.OWN])):
             own.write_text(content)
             with self.assertRaisesRegex(gateway.GatewayError, r"setup-digest\.sh --mail"):
                 self.run_gateway("test 7", letter())

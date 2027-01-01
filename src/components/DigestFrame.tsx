@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { DIGEST_NAME } from "@/lib/digest";
 
 /**
- * Общая рамка страниц "Дайджеста ИИ": та же сцена и та же шапка, что на витрине
+ * Общая рамка страниц рассылки "ЖЖ ИИ": та же сцена и та же шапка, что на витрине
  * и на входе. Человек приходит сюда по ссылке из письма и должен видеть тот же сайт.
  */
 
@@ -31,7 +31,7 @@ export function DigestFrame({ children }: { children: ReactNode }) {
           Адреса хранятся на серверах в России по требованиям 152-ФЗ
         </span>
         <Link to="/digest/soglasie" className={quietLink}>
-          Согласие и политика
+          Согласия и политика
         </Link>
         <Link to="/digest/otpiska" className={quietLink}>
           Отписка

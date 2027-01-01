@@ -8,12 +8,19 @@ import {
   digestLabel,
   digestText,
 } from "@/components/DigestFrame";
-import { CONSENT_LABEL } from "@/lib/digest";
+import {
+  DIGEST_FULL_NAME,
+  DIGEST_NAME,
+  NEED_DATA_CONSENT,
+  NEED_MAIL_CONSENT,
+  SAMPLE_ISSUE,
+} from "@/lib/digest";
 import { subscribeDigestServer } from "@/lib/server-digest";
 
-const TITLE = "Дайджест ИИ | NOWATER.TECH";
+const HEADLINE = `${DIGEST_NAME} - ${DIGEST_FULL_NAME}`;
+const TITLE = `${HEADLINE} | NOWATER.TECH`;
 const DESCRIPTION =
-  "Письмо раз в неделю о новых возможностях нейросетей: ИИ-модели и сервисы американских и китайских разработчиков.";
+  "Личный дневник о применении ИИ для руководителей. Одно письмо в месяц, 28-го числа.";
 
 export const Route = createFileRoute("/digest/")({
   head: () => ({
@@ -31,19 +38,59 @@ export const Route = createFileRoute("/digest/")({
   component: Subscribe,
 });
 
-/** Нижняя метка, как на витрине: одна строка факта под служебным словом. */
-function Meta({ label, value }: { label: string; value: string }) {
+/**
+ * Текст страницы - слова Виктории от 01.01.2027. Порядок блоков на телефоне тот же,
+ * что в ее тексте: имя, пять фактов, состав выпуска, автор, форма.
+ */
+const FACTS: ReadonlyArray<readonly [string, string]> = [
+  ["1", "письмо в месяц"],
+  ["7", "минут на чтение"],
+  ["0", "рекламы"],
+  ["0", "рублей"],
+  ["1", "клик на отписку"],
+];
+
+const INSIDE = [
+  "Готовые инструкции для ИИ под управленческие задачи",
+  "Защита от выдумок ИИ в расчетах, сводках и документах",
+  "Список рабочих и нерабочих ИИ-сервисов за месяц",
+];
+
+/** Расшифровка имени: заглавные буквы светлее остальных и складываются в "ЖЖ ИИ". */
+function FullName() {
   return (
-    <div>
-      <div className={digestLabel}>{label}</div>
-      <div className="mt-2 text-[12px] leading-none">{value}</div>
-    </div>
+    <>
+      {DIGEST_FULL_NAME.split(" ").map((word, index) => {
+        const first = word.charAt(0);
+        const capital = first !== first.toLowerCase();
+        return (
+          <span key={`${index}-${word}`}>
+            {index ? " " : null}
+            {capital ? (
+              <>
+                <span className="text-[color:var(--color-text-primary)]">{first}</span>
+                {word.slice(1)}
+              </>
+            ) : (
+              word
+            )}
+          </span>
+        );
+      })}
+    </>
   );
 }
 
+const consentRow =
+  "flex cursor-pointer items-start gap-3 py-2 text-[13px] leading-[1.55] text-[color:var(--color-text-secondary)]";
+const consentBox = "mt-[1px] h-5 w-5 flex-none cursor-pointer accent-[color:var(--color-accent)]";
+const documentLink = "text-[color:var(--color-text-primary)] underline underline-offset-4";
+
 function Subscribe() {
   const [email, setEmail] = useState("");
+  // Две отметки, обе заранее не стоят: их ставит только сам человек.
   const [consent, setConsent] = useState(false);
+  const [mailing, setMailing] = useState(false);
   // Поле-ловушка для роботов: человек его не видит и не заполняет.
   const [trap, setTrap] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,12 +100,12 @@ function Subscribe() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!email.trim()) return setError("Впишите, пожалуйста, адрес почты");
-    // Без согласия форма не уходит: галочку ставит только сам человек.
-    if (!consent) return setError("Для подписки нужно согласие на обработку адреса");
+    if (!consent) return setError(NEED_DATA_CONSENT);
+    if (!mailing) return setError(NEED_MAIL_CONSENT);
     setBusy(true);
     setError(null);
     try {
-      const answer = await subscribeDigestServer({ data: { email, consent, trap } });
+      const answer = await subscribeDigestServer({ data: { email, consent, mailing, trap } });
       if (answer.ok) setDone(true);
       else setError(answer.error);
     } catch {
@@ -70,25 +117,77 @@ function Subscribe() {
 
   return (
     <DigestFrame>
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 items-center gap-14 px-6 pb-12 pt-[9vh] sm:px-10 md:px-[4.1vw] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:gap-20 lg:pt-[11vh]">
-        <section className="rise rise-1 max-w-[700px]">
-          <h1 className="text-[clamp(2.25rem,5.2vw,5rem)] font-normal leading-[1.02]">
-            Дайджест ИИ
-            <br />
-            <span className="text-[color:var(--color-text-muted)]">раз в неделю</span>
-          </h1>
-          <p className={`${digestText} mt-10 max-w-[46ch]`}>
-            Письмо о том, что нового появилось в нейросетях за неделю. Новые возможности, новые
-            ИИ-модели и новые сервисы американских и китайских разработчиков.
-          </p>
-          <p className={`${digestText} mt-5 max-w-[46ch]`}>
-            В каждом выпуске три ответа: что теперь можно сделать, где это работает и на каком
-            тарифе, как попробовать сегодня.
-          </p>
-        </section>
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 items-start gap-14 px-6 pb-14 pt-[7vh] sm:px-10 md:px-[4.1vw] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:gap-20 lg:pt-[9vh]">
+        <div className="max-w-[720px]">
+          <section className="rise rise-1">
+            <h1 className="font-normal">
+              {/* Для чтения вслух и поиска имя стоит одной строкой, как в тексте Виктории. */}
+              <span className="sr-only">{HEADLINE}</span>
+              <span
+                aria-hidden="true"
+                className="block text-[clamp(3.25rem,7.2vw,6.75rem)] leading-[0.96]"
+              >
+                {DIGEST_NAME}
+              </span>
+              <span
+                aria-hidden="true"
+                className="mt-5 block max-w-[27ch] text-[clamp(1.5rem,2.7vw,2.5rem)] leading-[1.1] text-[color:var(--color-text-muted)]"
+              >
+                <FullName />
+              </span>
+            </h1>
+            <p className={`${digestText} mt-8 max-w-[46ch]`}>
+              Личный дневник как в нулевых, только про нейросети и для руководителей
+            </p>
+          </section>
 
-        {/* Форма не в карточке, как и на входе: одно действие рамки не требует. */}
-        <section className="rise rise-2 w-full">
+          <ul className="rise rise-2 mt-12 grid grid-cols-2 gap-x-6 gap-y-9 border-t border-[color:var(--color-line)] pt-8 sm:grid-cols-5">
+            {FACTS.map(([number, words]) => (
+              <li key={words}>
+                <span className="block text-[clamp(2.75rem,4.4vw,4rem)] font-normal leading-none">
+                  {number}
+                </span>{" "}
+                <span className="mt-3 block text-[12px] leading-[1.4] text-[color:var(--color-text-secondary)]">
+                  {words}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          <section className="rise rise-2 mt-12">
+            <p className="max-w-[52ch] text-lg leading-[1.55] sm:text-xl">
+              Каждое 28-е число присылаю рабочую сводку по ИИ: что сработало в моих продуктах и
+              проектах с командами, что сломалось и что не оправдало затрат
+            </p>
+            <h2 className={`${digestLabel} mt-10`}>В каждом выпуске</h2>
+            <ul className="mt-4 border-t border-[color:var(--color-line)]">
+              {INSIDE.map((line) => (
+                <li
+                  key={line}
+                  className="border-b border-[color:var(--color-line)] py-4 text-base leading-[1.5] text-[color:var(--color-text-secondary)] sm:text-lg"
+                >
+                  {line}
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="rise rise-3 mt-12">
+            <p className="text-[17px] font-semibold leading-[1.35]">Виктория Уткина</p>
+            <p className="mt-1 text-sm leading-[1.5] text-[color:var(--color-text-secondary)]">
+              Владелица бюро "Без Воды"
+            </p>
+            <p className="mt-4 max-w-[58ch] text-[15px] leading-[1.65] text-[color:var(--color-text-secondary)]">
+              Разрабатываю ИИ-продукты для CEO и топ-команд. За 2026 год сделала больше 20
+              ИИ-решений для 15 и более команд, в том числе в ИТ, логистике, девелопменте и
+              образовании. Веду стратегические сессии и практикумы по ИИ для руководителей.
+            </p>
+          </section>
+        </div>
+
+        {/* Форма не в карточке, как и на входе: одно действие рамки не требует.
+            На широком экране она стоит рядом с текстом и не уходит при прокрутке. */}
+        <section className="rise rise-2 w-full lg:sticky lg:top-10">
           {done ? (
             <div role="status">
               <div className={digestLabel}>Остался один шаг</div>
@@ -100,8 +199,18 @@ function Subscribe() {
             </div>
           ) : (
             <form onSubmit={submit} noValidate>
+              {/* Страницу выпуска отдает nginx, а не приложение, поэтому ссылка обычная. */}
+              {SAMPLE_ISSUE > 0 ? (
+                <a
+                  href={`/digest/${SAMPLE_ISSUE}`}
+                  className={`${documentLink} mb-9 inline-flex min-h-11 items-center text-sm font-semibold`}
+                >
+                  Пример выпуска
+                </a>
+              ) : null}
+
               <label htmlFor="digest-email" className={digestLabel}>
-                Адрес почты
+                Email
               </label>
               <input
                 id="digest-email"
@@ -132,7 +241,9 @@ function Subscribe() {
                 className="absolute left-[-9999px] h-px w-px opacity-0"
               />
 
-              <label className="mt-7 flex cursor-pointer items-start gap-3 py-1 text-[13px] leading-[1.55] text-[color:var(--color-text-secondary)]">
+              {/* Слова "Согласие на" ставят отметку, подчеркнутая часть открывает текст согласия
+                  в соседней вкладке: так адрес, уже вписанный в поле, не пропадает. */}
+              <label className={`${consentRow} mt-6`}>
                 <input
                   type="checkbox"
                   name="consent"
@@ -141,15 +252,42 @@ function Subscribe() {
                     setConsent(e.target.checked);
                     if (error) setError(null);
                   }}
-                  className="mt-[2px] h-[18px] w-[18px] flex-none cursor-pointer accent-[color:var(--color-accent)]"
+                  className={consentBox}
                 />
                 <span>
-                  {CONSENT_LABEL}.{" "}
+                  Согласие на{" "}
                   <Link
                     to="/digest/soglasie"
-                    className="text-[color:var(--color-text-primary)] underline underline-offset-4"
+                    hash="soglasie"
+                    target="_blank"
+                    rel="noopener"
+                    className={documentLink}
                   >
-                    Текст согласия и политика
+                    обработку персональных данных
+                  </Link>
+                </span>
+              </label>
+              <label className={consentRow}>
+                <input
+                  type="checkbox"
+                  name="mailing"
+                  checked={mailing}
+                  onChange={(e) => {
+                    setMailing(e.target.checked);
+                    if (error) setError(null);
+                  }}
+                  className={consentBox}
+                />
+                <span>
+                  Согласие на{" "}
+                  <Link
+                    to="/digest/soglasie"
+                    hash="rassylka"
+                    target="_blank"
+                    rel="noopener"
+                    className={documentLink}
+                  >
+                    получение рассылки
                   </Link>
                 </span>
               </label>
@@ -170,14 +308,6 @@ function Subscribe() {
             </form>
           )}
         </section>
-
-        <div className="rise rise-3 border-t border-[color:var(--color-line)] pt-6 lg:col-span-2">
-          <div className="flex flex-wrap gap-x-16 gap-y-6">
-            <Meta label="Выходит" value="По субботам в 12:00 мск" />
-            <Meta label="Чтение" value="3-5 минут" />
-            <Meta label="Отписка" value="Ссылка в каждом письме" />
-          </div>
-        </div>
       </div>
     </DigestFrame>
   );

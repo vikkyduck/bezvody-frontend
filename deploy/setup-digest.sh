@@ -14,7 +14,8 @@
 #   deploy/setup-digest.sh --resume   - снять паузы почты после исправления причины отказа
 #   deploy/setup-digest.sh --mail     - свой отправитель дайджеста, Yandex Cloud Postbox или отдельный ящик:
 #                                       скрипт спрашивает сервер, вход и адреса, сервер проверяет их без письма
-#                                       и записывает /etc/nowater-radar/digest-mail.json
+#                                       и записывает /etc/nowater-radar/digest-mail.json. Там же лежит личный
+#                                       ящик автора, который называет приветственное письмо
 #
 # Пока --mail не запускали, дайджест уходит с того же ящика, что AI-радар (deploy/setup-radar.sh).
 # Обычная установка почту не трогает. Сайт с формой подписки выкатывает ./deploy.sh.
@@ -74,6 +75,7 @@ if [[ "${1:-}" == --mail ]]; then
     read -rp 'Имя отправителя [Виктория Уткина]: ' mail_name; mail_name=${mail_name:-Виктория Уткина}
     read -rp 'Адрес для ответов подписчиков [адрес отправителя]: ' mail_reply
     read -rp 'Адрес для контрольной копии и итога отправки [адрес отправителя]: ' mail_copy
+    mail_contact=${mail_reply:-$mail_from}
   else
     # У сервиса имя для входа - не адрес, а у адреса отправителя на поддомене обычно нет своего ящика.
     # Контрольная копия заменяет согласование выпуска, поэтому ее адрес здесь называют явно.
@@ -85,7 +87,11 @@ if [[ "${1:-}" == --mail ]]; then
     [[ -n "$mail_reply" ]] || { echo "Адрес для ответов $not_named" >&2; exit 1; }
     read -rp 'Адрес для контрольной копии и итога отправки (ящик, который вы читаете): ' mail_copy
     [[ -n "$mail_copy" ]] || { echo "Адрес контрольной копии $not_named" >&2; exit 1; }
+    mail_contact=$mail_reply
   fi
+  # Личный ящик автора называет приветственное письмо. В репозитории его нет: он хранится только в настройках на сервере.
+  read -rp "Личный ящик автора для писем читателей, его называет приветственное письмо [$mail_contact]: " typed_contact
+  mail_contact=${typed_contact:-$mail_contact}
   printf 'Секретная часть API-ключа или пароль приложения (не отображается): '; read -rs mail_pass; echo
   if [[ -z "$mail_pass" ]]; then
     echo 'Ключ или пароль пустой: настройки почты дайджеста не менялись.'
@@ -93,12 +99,12 @@ if [[ "${1:-}" == --mail ]]; then
   fi
   # Пароль идет только потоком ввода: в списке команд и в журналах его нет ни на Mac, ни на сервере.
   payload=$(printf '%s\n' "$mail_pass" | HOST_="$mail_host" PORT_="$mail_port" USER_="$mail_user" FROM_="$mail_from" \
-    NAME_="$mail_name" REPLY_="$mail_reply" COPY_="$mail_copy" python3 -c '
+    NAME_="$mail_name" REPLY_="$mail_reply" COPY_="$mail_copy" CONTACT_="$mail_contact" python3 -c '
 import json, os, sys
 password = sys.stdin.readline().rstrip("\n").rstrip("\r")
 print(json.dumps({"host": os.environ["HOST_"], "port": int(os.environ["PORT_"]), "user": os.environ["USER_"], "password": password,
                   "from": os.environ["FROM_"], "name": os.environ["NAME_"], "reply_to": os.environ["REPLY_"],
-                  "copy": os.environ["COPY_"]}, ensure_ascii=False))
+                  "copy": os.environ["COPY_"], "contact": os.environ["CONTACT_"]}, ensure_ascii=False))
 ')
   unset mail_pass
   stage=$("${SSH[@]}" "$SERVER" 'mktemp -d /var/tmp/nowater-digest.XXXXXXXX')

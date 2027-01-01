@@ -1,5 +1,5 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
   DigestAct,
@@ -9,8 +9,8 @@ import {
   digestLabel,
   digestText,
 } from "@/components/DigestFrame";
-import { looksLikeKey } from "@/lib/digest";
-import { unsubscribeDigestServer } from "@/lib/server-digest";
+import { DIGEST_NAME, looksLikeKey, openedByPerson } from "@/lib/digest";
+import { unsubscribeAtOnceDigestServer, unsubscribeDigestServer } from "@/lib/server-digest";
 
 const TITLE = "Отписка от рассылки | NOWATER.TECH";
 
@@ -21,7 +21,7 @@ export const Route = createFileRoute("/digest/otpiska")({
   head: () => ({
     meta: [
       { title: TITLE },
-      { name: "description", content: "Отписка от рассылки Дайджест ИИ." },
+      { name: "description", content: `Отписка от рассылки ${DIGEST_NAME}.` },
       { property: "og:title", content: TITLE },
       { name: "robots", content: "noindex" },
     ],
@@ -29,6 +29,12 @@ export const Route = createFileRoute("/digest/otpiska")({
   component: Unsubscribe,
 });
 
+/**
+ * Личная ссылка из письма отписывает одним нажатием: страница делает это сама, как только ее
+ * открыл человек. Кнопка остается для трех случаев: ключ принадлежит заявке без подтверждения,
+ * страницу открыл робот или она открыта в фоне, сайт не ответил. Без ключа страница спрашивает
+ * адрес.
+ */
 function Unsubscribe() {
   const { k } = Route.useSearch();
   const byLink = looksLikeKey(k);
@@ -36,6 +42,33 @@ function Unsubscribe() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tried = useRef(false);
+
+  useEffect(() => {
+    if (!looksLikeKey(k)) return;
+    const key = k;
+    async function atOnce() {
+      if (tried.current) return;
+      const page = { webdriver: navigator.webdriver, visibility: document.visibilityState };
+      if (!openedByPerson(page)) return;
+      tried.current = true;
+      setBusy(true);
+      try {
+        const answer = await unsubscribeAtOnceDigestServer({ data: { key } });
+        if (!answer.ok) setError(answer.error);
+        else if (!("ask" in answer)) setDone(true);
+      } catch {
+        setError("Сайт не ответил. Попробуйте, пожалуйста, еще раз");
+      } finally {
+        setBusy(false);
+      }
+    }
+    void atOnce();
+    // Вкладку открыли в фоне: отписка сработает, когда человек на нее перейдет.
+    const shown = () => void atOnce();
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  }, [k]);
 
   async function send(data: { key: string } | { email: string }) {
     setBusy(true);
@@ -69,8 +102,8 @@ function Unsubscribe() {
         <DigestAct title="Рассылка" muted="отключена">
           <p className={digestText} role="status">
             {byLink
-              ? "Письма Дайджеста ИИ на этот адрес больше не придут."
-              : "Если этот адрес был в списке, письма Дайджеста ИИ на него больше не придут."}
+              ? `Письма ${DIGEST_NAME} на этот адрес больше не придут.`
+              : `Если этот адрес был в списке, письма ${DIGEST_NAME} на него больше не придут.`}
           </p>
           <Link to="/digest" className={`${digestButton} mt-8`}>
             Подписаться снова
@@ -83,20 +116,24 @@ function Unsubscribe() {
     <DigestFrame>
       <DigestAct title="Отписка" muted="от рассылки">
         {byLink ? (
-          <>
+          // Форма с адресом отправки работает и без скриптов страницы: тот же адрес принимает
+          // отписку из почтовой программы (src/server.ts).
+          <form
+            method="post"
+            action={`/digest/otpiska?k=${k}`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send({ key: k });
+            }}
+          >
             <p className={digestText}>
-              После отписки адрес удаляется из списка рассылки Дайджеста ИИ.
+              После отписки адрес удаляется из списка рассылки {DIGEST_NAME}.
             </p>
             {problem}
-            <button
-              type="button"
-              onClick={() => void send({ key: k })}
-              disabled={busy}
-              className={`${digestButton} mt-8`}
-            >
+            <button type="submit" disabled={busy} className={`${digestButton} mt-8`}>
               {busy ? "Отключаем" : "Отписаться"}
             </button>
-          </>
+          </form>
         ) : (
           <form onSubmit={submit} noValidate>
             <label htmlFor="digest-off-email" className={digestLabel}>

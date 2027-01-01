@@ -90,6 +90,22 @@ class DigestMailTest(unittest.TestCase):
         self.assertEqual(self.target.read_text(encoding="utf-8"), "прежние настройки")
         self.assertEqual([path.name for path in self.target.parent.iterdir()], ["digest-mail.json"])
 
+    def test_personal_mailbox_of_the_author_is_written_when_it_is_named(self):
+        """Личный ящик автора называет приветственное письмо. Он лежит только в настройках на сервере."""
+        code, out, _ = self.run_main({**ASKED, "contact": " Author@Example.com "})
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(self.target.read_text(encoding="utf-8")), {**WRITTEN, "contact": "author@example.com"})
+        self.assertIn("Приветственное письмо называет личный ящик автора: author@example.com.", out)
+        # Шлюз принимает такие настройки: проверка у него та же.
+        self.assertEqual(gateway.checked(json.loads(self.target.read_text(encoding="utf-8")), "")["contact"], "author@example.com")
+        # Ящик, который совпал с адресом отправителя, тоже записывается: без этой строки абзаца в письме нет.
+        code, _, _ = self.run_main({**ASKED, "contact": "digest@news.example.com"})
+        self.assertEqual(json.loads(self.target.read_text(encoding="utf-8"))["contact"], "digest@news.example.com")
+        # Не назван - в файле его нет, и скрипт говорит об этом.
+        code, out, _ = self.run_main({**ASKED, "contact": ""})
+        self.assertEqual((code, json.loads(self.target.read_text(encoding="utf-8"))), (0, WRITTEN))
+        self.assertIn("Личный ящик автора не назван: абзаца о нем в приветственном письме не будет.", out)
+
     def test_only_known_fields_get_into_the_file(self):
         code, _, _ = self.run_main({**ASKED, "reply_to": " Digest@news.example.com ", "copy": "", "port": 465, "extra": "лишнее", "name": "  "})
         self.assertEqual(code, 0)
@@ -106,6 +122,7 @@ class DigestMailTest(unittest.TestCase):
                  ({**ASKED, "password": 5}, "имя пользователя и пароль"), ({**ASKED, "from": "digest"}, "адрес отправителя"),
                  ({**ASKED, "from": "a" * 65 + "@example.com"}, "адрес отправителя"), ({**ASKED, "name": "Имя\r\nBcc: x@example.com"}, "имя отправителя"),
                  ({**ASKED, "reply_to": "кому-то"}, "адрес для ответов"), ({**ASKED, "copy": "owner@"}, "адрес контрольной копии"),
+                 ({**ASKED, "contact": "мой ящик"}, "личный ящик автора"),
                  (" " * (setup.MAX_INPUT + 1), "больше 16 КБ"))
         for data, why in cases:
             code, out, err = self.run_main(data)

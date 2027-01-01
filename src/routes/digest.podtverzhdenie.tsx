@@ -2,7 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { DigestAct, DigestFrame, digestButton, digestText } from "@/components/DigestFrame";
-import { looksLikeKey } from "@/lib/digest";
+import { DIGEST_NAME, ISSUE_DAY, looksLikeKey } from "@/lib/digest";
 import { confirmDigestServer } from "@/lib/server-digest";
 
 const TITLE = "Подтверждение подписки | NOWATER.TECH";
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/digest/podtverzhdenie")({
   head: () => ({
     meta: [
       { title: TITLE },
-      { name: "description", content: "Подтверждение адреса для рассылки Дайджест ИИ." },
+      { name: "description", content: `Подтверждение адреса для рассылки ${DIGEST_NAME}.` },
       { property: "og:title", content: TITLE },
       { name: "robots", content: "noindex" },
     ],
@@ -54,8 +54,8 @@ function Confirm() {
       {state === "done" ? (
         <DigestAct title="Подписка" muted="оформлена">
           <p className={digestText} role="status">
-            Дайджест ИИ выходит по субботам в 12:00 по Москве. Ссылка отписки стоит в конце каждого
-            письма.
+            {DIGEST_NAME} выходит {ISSUE_DAY}-го числа каждого месяца. Ссылка отписки стоит в конце
+            каждого письма.
           </p>
         </DigestAct>
       ) : state === "stale" ? (
@@ -70,7 +70,7 @@ function Confirm() {
       ) : (
         <DigestAct title="Подтверждение" muted="подписки">
           <p className={digestText}>
-            После подтверждения на этот адрес раз в неделю будет приходить Дайджест ИИ.
+            После подтверждения на этот адрес раз в месяц будет приходить {DIGEST_NAME}.
           </p>
           {error ? (
             <p

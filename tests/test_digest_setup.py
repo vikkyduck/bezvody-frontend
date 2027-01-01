@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -149,7 +150,7 @@ class DigestSetupTest(unittest.TestCase):
 
     # Ответы на вопросы --mail по порядку: сервер, порт, имя пользователя, адрес отправителя, имя отправителя
     # (пусто - по умолчанию), адрес для ответов, адрес контрольной копии, пароль.
-    TYPED = "smtp.service.example\n587\napi-user\ndigest@news.example.com\n\nvu@example.com\nowner@example.com\nsecret-pass\n"
+    TYPED = "smtp.service.example\n587\napi-user\ndigest@news.example.com\n\nvu@example.com\nowner@example.com\nauthor@example.com\nsecret-pass\n"
 
     def test_mail_mode_sends_the_settings_by_standard_input_only(self):
         """Свой ящик дайджеста: deploy/setup-digest.sh --mail. Пароль идет потоком ввода и нигде не остается."""
@@ -157,7 +158,13 @@ class DigestSetupTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads((self.state / "mail-input.json").read_text(encoding="utf-8")),
                          {"host": "smtp.service.example", "port": 587, "user": "api-user", "password": "secret-pass",
-                          "from": "digest@news.example.com", "name": "Виктория Уткина", "reply_to": "vu@example.com", "copy": "owner@example.com"})
+                          "from": "digest@news.example.com", "name": "Виктория Уткина", "reply_to": "vu@example.com", "copy": "owner@example.com",
+                          "contact": "author@example.com"})
+        # Личный ящик автора скрипт спрашивает сам: он хранится на сервере, в репозитории его нет.
+        script = (ROOT / "deploy" / "setup-digest.sh").read_text(encoding="utf-8")
+        self.assertIn("Личный ящик автора для писем читателей", script)
+        # В скрипте один адрес почты - пример адреса отправителя. Остальное с знаком @ - входы на сервер.
+        self.assertEqual(re.findall(r"[\w.+-]+@(?:[\w-]+\.)+[a-z]{2,}", script), ["digest@news.nowater.tech"])
         # На сервер уходит один файл: скрипт почты из репозитория. Шлюз, наблюдатель и nginx этот режим не трогает.
         self.assertEqual([path.name for path in (self.state / "upload").iterdir()], ["digest_mail.py"])
         self.assertEqual((self.state / "upload" / "digest_mail.py").read_bytes(), (ROOT / "deploy" / "digest_mail.py").read_bytes())
@@ -171,11 +178,14 @@ class DigestSetupTest(unittest.TestCase):
 
     def test_mail_mode_defaults_and_refusals(self):
         # Пустые ответы: сервер и порт Postbox. Если имя пользователя - адрес ящика, он же адрес отправителя.
-        done = self.run_setup("--mail", typed="\n\ndigest@example.com\n\n\n\n\nsecret-pass\n")
+        # Пустой ответ о личном ящике автора - адрес для ответов, без него - адрес отправителя.
+        done = self.run_setup("--mail", typed="\n\ndigest@example.com\n\n\n\n\n\nsecret-pass\n")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads((self.state / "mail-input.json").read_text(encoding="utf-8")),
                          {"host": "postbox.cloud.yandex.net", "port": 465, "user": "digest@example.com", "password": "secret-pass",
-                          "from": "digest@example.com", "name": "Виктория Уткина", "reply_to": "", "copy": ""})
+                          "from": "digest@example.com", "name": "Виктория Уткина", "reply_to": "", "copy": "", "contact": "digest@example.com"})
+        done = self.run_setup("--mail", typed="\n\ndigest@example.com\n\n\nvu@example.com\n\n\nsecret-pass\n")
+        self.assertEqual(json.loads((self.state / "mail-input.json").read_text(encoding="utf-8"))["contact"], "vu@example.com")
         # Сервер не принял настройки: скрипт завершается с ошибкой и повторяет слова сервера.
         done = self.run_setup("--mail", typed=self.TYPED, FAKE_REFUSE="почтовый сервер не принял логин или пароль приложения: 535 5.7.8")
         self.assertEqual(done.returncode, 1)
@@ -192,14 +202,15 @@ class DigestSetupTest(unittest.TestCase):
             self.assertEqual(done.returncode, 1, typed)
             self.assertIn(said + ": настройки почты дайджеста не менялись.", done.stderr)
             self.assertFalse((self.state / "ssh.log").exists(), typed)
-        done = self.run_setup("--mail", typed=start + "digest@news.example.com\n\nvu@example.com\nvu@example.com\nsecret-pass\n")
+        done = self.run_setup("--mail", typed=start + "digest@news.example.com\n\nvu@example.com\nvu@example.com\n\nsecret-pass\n")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads((self.state / "mail-input.json").read_text(encoding="utf-8")),
                          {"host": "postbox.cloud.yandex.net", "port": 465, "user": "key-id", "password": "secret-pass",
-                          "from": "digest@news.example.com", "name": "Виктория Уткина", "reply_to": "vu@example.com", "copy": "vu@example.com"})
+                          "from": "digest@news.example.com", "name": "Виктория Уткина", "reply_to": "vu@example.com", "copy": "vu@example.com",
+                          "contact": "vu@example.com"})
 
     def test_mail_mode_without_a_password_or_with_a_bad_port_never_reaches_the_server(self):
-        done = self.run_setup("--mail", typed="smtp.service.example\n587\napi-user\ndigest@news.example.com\n\nvu@example.com\nowner@example.com\n\n")
+        done = self.run_setup("--mail", typed="smtp.service.example\n587\napi-user\ndigest@news.example.com\n\nvu@example.com\nowner@example.com\n\n\n")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("настройки почты дайджеста не менялись", done.stdout)
         done = self.run_setup("--mail", typed="smtp.service.example\nпорт\n")
