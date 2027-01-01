@@ -2,7 +2,8 @@
 
     python3 -m unittest discover -s tests -p 'test_*.py'
 
-Почтовый сервер подменен: письма складываются в список, настоящая почта не трогается.
+Почтовый сервер подменен: письма складываются в список, настоящая почта не трогается. В ConnectionTest
+работает настоящий smtplib, но вместо сети у него пара сокетов, на другом конце которой сценарий сервера.
 """
 
 from __future__ import annotations
@@ -12,8 +13,11 @@ import io
 import json
 import os
 import shutil
+import smtplib
+import socket
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -49,23 +53,41 @@ class Mail:
 
     def __init__(self):
         self.sent: list[tuple[str, object]] = []
+        self.tried: list[str] = []
         self.plan: dict[str, Exception] = {}
-        self.opened = 0
-        self.down: Exception | None = None
+        self.opened = 0   # сколько соединений шлюз открывал
+        self.live = 0     # сколько открыто сейчас
+        self.peak = 0     # сколько было открыто одновременно
+        self.down: Exception | None = None       # не открывается ни одно соединение
+        self.fail: dict[int, Exception] = {}     # не открывается соединение с этим номером
+        # Что сервер отвечает о ящике отправителя: код и ответ. Исключение - спросить не удалось.
+        self.own: tuple[int, str] | Exception = (250, "250 2.1.5 ok")
+        self.asked: list[str] = []
 
     def __call__(self, settings: dict):
         if self.down:
             raise self.down
         self.opened += 1
+        if self.opened in self.fail:
+            raise self.fail[self.opened]
+        self.live += 1
+        self.peak = max(self.peak, self.live)
         return self
 
     def send(self, message, to: str) -> None:
+        self.tried.append(to)
         if to in self.plan:
             raise self.plan[to]
         self.sent.append((to, message))
 
+    def probe(self, address: str) -> tuple[int, str]:
+        self.asked.append(address)
+        if isinstance(self.own, Exception):
+            raise self.own
+        return self.own
+
     def close(self) -> None:
-        pass
+        self.live -= 1
 
     def to(self) -> list[str]:
         return [address for address, _ in self.sent]
@@ -82,9 +104,14 @@ class GatewayTest(unittest.TestCase):
             {"host": "smtp.example.com", "port": 465, "user": "vu@example.com", "password": "x", "from": "vu@example.com", "name": "Виктория Уткина"}))
         self.people(anna="confirmed", boris="confirmed", vera="pending")
         self.mail = Mail()
+        self.addCleanup(self.connections_are_closed)
         self.clock = NOON - 3600  # суббота, 11:00 по Москве
         self.addCleanup(setattr, gateway, "BETWEEN", gateway.BETWEEN)
         gateway.BETWEEN = 0
+
+    def connections_are_closed(self) -> None:
+        """Шлюз держит одно соединение с почтовым сервером и закрывает каждое, которое открыл."""
+        self.assertEqual((self.mail.live, self.mail.peak <= 1), (0, True))
 
     def people(self, **status: str) -> None:
         items = [{"email": f"{name}@example.com", "status": state, "key": KEYS[f"{name}@example.com"], "confirmedAt": f"2027-01-0{n}T10:00:00Z"}
@@ -103,6 +130,17 @@ class GatewayTest(unittest.TestCase):
     def prepare(self, data: bytes | None = None) -> None:
         self.run_gateway("publish 7", PAGE)
         self.run_gateway("test 7", data or letter())
+
+    def request(self, n: int, refusal: bytes = b"", code: int = 554) -> str:
+        """Заявка с сайта в очереди подтверждений. refusal - ответ, которым почтовый сервер откажет этому адресу."""
+        address = f"new{n}@example.com"
+        self.queue(f"{n}.json", json.dumps({"to": address, "key": "N" * 24}))
+        if refusal:
+            self.mail.plan[address] = gateway.Refused(code, refusal)
+        return address
+
+    def waiting(self) -> list[str]:
+        return sorted(path.name for path in (self.paths.site / "outbox").glob("*.json"))
 
     def test_full_cycle_control_copy_then_each_subscriber_once(self):
         self.assertEqual(self.run_gateway("publish 7", PAGE), f"опубликовано: {URL}")
@@ -310,6 +348,544 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("отправлено 0, отброшено 1", self.run_gateway("outbox"))
         self.assertEqual(self.mail.sent, [])
 
+    def test_refused_request_cannot_stop_the_others_while_the_mailbox_works(self):
+        # Посетитель оставил четыре адреса, которым почтовый сервер отказывает. За ними стоит обычная заявка.
+        for n in (1, 2, 3, 4):
+            self.request(n, b"5.7.1 rejected")
+        self.request(5)
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 1, ждут своей очереди: 4")
+        # Шлюз спросил о ящике отправителя на новом соединении. Сервер его принимает: дело в адресе из заявки.
+        self.assertEqual((self.mail.opened, self.mail.asked), (2, ["vu@example.com"]))
+        for _ in range(3):
+            self.clock += 60
+            self.assertIn("отправлено 0, отброшено 1", self.run_gateway("outbox"))
+        self.clock += 60
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 0")
+        self.assertEqual(self.mail.to(), ["new5@example.com"])
+        # Ни одной паузы: заявкой с формы не остановить ни выпуск, ни чужие письма подтверждения.
+        for name in (gateway.PAUSE, gateway.CONFIRM_PAUSE):
+            self.assertFalse((self.paths.state / name).exists(), name)
+        self.assertFalse((self.paths.state / "outbox-refused").exists())
+        # Отказ в суточный счет писем не идет: в нем только принятые письма.
+        self.assertEqual(gateway.spent(self.paths, self.clock, "confirm"), 1)
+        refused = [json.loads(line) for line in (self.paths.state / "log").read_text().splitlines() if "confirm-refused" in line]
+        self.assertEqual([(entry["address"], entry["reply"]) for entry in refused][:1], [("new1@example.com", "554 5.7.1 rejected")])
+
+    def test_mailbox_that_is_refused_itself_pauses_all_mail_and_keeps_the_queue(self):
+        self.request(1, b"5.7.1 rejected")
+        self.request(2)
+        self.mail.own = (550, "550 5.7.1 <vu@example.com> sending limit exceeded")
+        with self.assertRaisesRegex(gateway.NotSent, r"и на ящик отправителя: 550 5\.7\.1$"):
+            self.run_gateway("outbox")
+        # Ограничен сам ящик: заявки остаются в очереди без отметок, и вся почта шлюза ждет сутки.
+        self.assertEqual(self.waiting(), ["1.json", "2.json"])
+        self.assertFalse((self.paths.state / "outbox-refused").exists())
+        opened = self.mail.opened
+        self.assertIn("почта на паузе до 10.01.2027 11:10", self.run_gateway("outbox"))
+        self.run_gateway("publish 7", PAGE)
+        with self.assertRaisesRegex(gateway.GatewayError, "почта на паузе"):
+            self.run_gateway("test 7", letter())
+        self.assertEqual(self.mail.opened, opened)
+        self.clock += gateway.PAUSE_REFUSED + 1
+        self.mail.plan.clear()
+        self.mail.own = (250, "250 ok")
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 2, отброшено 0")
+
+    def test_pause_length_follows_the_answer_about_the_mailbox_itself(self):
+        # Адресу из заявки отказано насовсем, а о ящике отправителя сервер просит зайти позже: пауза на час.
+        self.request(1, b"5.7.1 rejected", 554)
+        self.mail.own = (451, "451 4.7.1 try again later")
+        with self.assertRaisesRegex(gateway.NotSent, "и на ящик отправителя: 451 4.7.1"):
+            self.run_gateway("outbox")
+        self.assertIn("почта на паузе до 09.01.2027 12:00", self.run_gateway("outbox"))
+        # Наоборот: адресу отказано временно, а ящик отправителя сервер не принимает насовсем: пауза на сутки.
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        self.mail.plan["new1@example.com"] = gateway.Refused(451, b"4.7.1 try again later")
+        self.mail.own = (550, "550 5.7.1 sending limit exceeded")
+        with self.assertRaisesRegex(gateway.NotSent, "и на ящик отправителя: 550 5.7.1"):
+            self.run_gateway("outbox")
+        self.assertIn("почта на паузе до 10.01.2027 12:10", self.run_gateway("outbox"))
+        self.assertEqual(self.waiting(), ["1.json"])
+
+    def test_temporary_refusal_gives_the_request_one_more_try_in_an_hour(self):
+        # Ящик получателя временно не принимает письма. Сервер и ящик отправителя работают.
+        self.request(1, b"4.2.1 The recipient has exceeded message rate limit", 450)
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 0, ждут своей очереди: 1")
+        self.assertEqual(self.waiting(), ["1.json"])
+        # Заявка еще ждет письма: в журнале есть код ответа сервера, адреса нет.
+        journal = (self.paths.state / "log").read_text()
+        self.assertIn('"confirm-later"', journal)
+        self.assertIn('"450 4.2.1"', journal)
+        self.assertNotIn("new1@example.com", journal)
+        self.request(2)
+        self.clock += 60
+        self.mail.tried.clear()
+        # Очередь не ждет: новая заявка получает письмо через минуту, к прежней шлюз пока не возвращается.
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 0, ждут своей очереди: 1")
+        self.assertEqual(self.mail.tried, ["new2@example.com"])
+        for name in (gateway.PAUSE, gateway.CONFIRM_PAUSE):
+            self.assertFalse((self.paths.state / name).exists(), name)
+        # Через час вторая попытка. Второй отказ заявку удаляет: человек может запросить письмо снова.
+        self.clock += gateway.PAUSE_TEMPORARY
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 1")
+        self.assertEqual(self.mail.tried, ["new2@example.com", "new1@example.com"])
+        self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
+        self.assertFalse((self.paths.state / "outbox-refused").exists())
+
+    def test_question_about_the_mailbox_that_cannot_be_asked_pauses_only_the_queue(self):
+        # Адресу из заявки отказано, а второе соединение для вопроса о ящике не открылось.
+        self.request(1, b"5.7.1 rejected")
+        self.request(2)
+        self.mail.fail[2] = gateway.NotSent("не удалось подключиться к почтовому серверу smtp.example.com:465: TimeoutError", gateway.PAUSE_NETWORK)
+        with self.assertRaisesRegex(gateway.Held, "О ящике отправителя шлюз не судит"):
+            self.run_gateway("outbox")
+        # Вся почта не ждет, заявка не удалена. Ждет только очередь, четверть часа.
+        self.assertEqual(gateway.pause_left(self.paths, self.clock), "")
+        self.assertIn("письма подтверждения на паузе до 09.01.2027 11:15", self.run_gateway("outbox"))
+        self.assertEqual(self.waiting(), ["1.json", "2.json"])
+        # После паузы первой идет заявка, на которой шлюз не останавливался.
+        self.clock += gateway.PAUSE_NETWORK + 1
+        self.mail.tried.clear()
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 0, ждут своей очереди: 1")
+        self.assertEqual(self.mail.tried, ["new2@example.com"])
+        # Через час вторая попытка. Спросить о ящике снова не удалось: заявка удаляется, шлюз не ходит по кругу.
+        self.clock += gateway.PAUSE_TEMPORARY
+        self.mail.own = gateway.Broken("не удалось спросить почтовый сервер о ящике отправителя: SMTPServerDisconnected", gateway.PAUSE_NETWORK)
+        with self.assertRaises(gateway.Held):
+            self.run_gateway("outbox")
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(gateway.pause_left(self.paths, self.clock), "")
+
+    def test_conversation_broken_on_a_request_does_not_stop_the_others(self):
+        # Сервер оборвал разговор на заявке до передачи письма. Ящик отправителя он при этом принимает.
+        self.request(1)
+        self.request(2)
+        self.mail.plan["new1@example.com"] = gateway.Broken("почтовый сервер оборвал разговор до передачи письма: SMTPServerDisconnected", gateway.PAUSE_NETWORK)
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 0, ждут своей очереди: 2")
+        self.assertEqual(self.mail.asked, ["vu@example.com"])
+        for name in (gateway.PAUSE, gateway.CONFIRM_PAUSE):
+            self.assertFalse((self.paths.state / name).exists(), name)
+        self.clock += 60
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 0, ждут своей очереди: 1")
+        # Через час вторая попытка. Второй обрыв заявку удаляет.
+        self.clock += gateway.PAUSE_TEMPORARY
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 1")
+        # Письмо этой заявки ни разу не передавалось: в суточный счет она не попала.
+        self.assertEqual(gateway.spent(self.paths, self.clock, "confirm"), 1)
+
+    def test_refused_sender_mailbox_pauses_all_mail_and_keeps_the_request(self):
+        # Сервер не принял ящик отправителя еще до адреса из заявки: посетитель на это не влияет.
+        self.request(1)
+        self.mail.plan["new1@example.com"] = gateway.SenderRefused("почтовый сервер не принял ящик отправителя: 550 5.7.1", gateway.PAUSE_REFUSED, "550 5.7.1 limit")
+        with self.assertRaisesRegex(gateway.NotSent, "не принял ящик отправителя"):
+            self.run_gateway("outbox")
+        self.assertIn("почта на паузе до 10.01.2027 11:10", self.run_gateway("outbox"))
+        self.assertEqual((self.waiting(), self.mail.asked), (["1.json"], []))
+        self.assertFalse((self.paths.state / "outbox-refused").exists())
+
+    def test_refused_letter_pauses_only_the_queue_and_its_request_goes_last(self):
+        # Сервер принял адрес, но не принял само письмо. Так выглядит и блокировка ящика, и отказ одному адресу.
+        refused = gateway.NotSent("почтовый сервер отказался принять письмо: 554 5.7.1", gateway.PAUSE_REFUSED, "554 5.7.1 rejected")
+        self.request(1)
+        self.mail.plan["new1@example.com"] = refused
+        with self.assertRaisesRegex(gateway.Held, "554 5.7.1"):
+            self.run_gateway("outbox")
+        self.assertEqual(self.waiting(), ["1.json"])
+        self.assertIn("письма подтверждения на паузе до 10.01.2027 11:10", self.run_gateway("outbox"))
+        # Выпуск от очереди не зависит: контрольная копия и письмо подписчикам уходят в свое время.
+        self.assertEqual(gateway.pause_left(self.paths, self.clock), "")
+        self.prepare()
+        self.clock = NOON + 60
+        self.assertIn("отправлено подписчикам: 2", self.run_gateway("send 7", letter()))
+        self.assertIn("письма подтверждения на паузе", self.run_gateway("status 7"))
+        # После паузы новая заявка идет первой. Ее письмо принято, значит ящик работает: отказ прежней
+        # заявке очередь больше не останавливает.
+        self.request(2)
+        self.clock = NOON - 3600 + gateway.PAUSE_REFUSED + 1
+        self.mail.tried.clear()
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 1")
+        self.assertEqual(self.mail.tried, ["new2@example.com", "new1@example.com"])
+        self.assertEqual(gateway.pause_left(self.paths, self.clock, gateway.CONFIRM_PAUSE), "")
+        # Заявка одна, и ее письмо не принято дважды. Другим письма не приняты, значит о заявке судить рано:
+        # она остается, пока не выйдет срок очереди.
+        self.request(3)
+        self.mail.plan["new3@example.com"] = refused
+        with self.assertRaises(gateway.Held):
+            self.run_gateway("outbox")
+        self.clock += gateway.PAUSE_REFUSED + 1
+        with self.assertRaises(gateway.Held):
+            self.run_gateway("outbox")
+        self.assertEqual(self.waiting(), ["3.json"])
+        self.assertEqual(gateway.pause_left(self.paths, self.clock), "")
+        self.clock += gateway.PAUSE_REFUSED + 1
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 1")
+        self.assertEqual(self.waiting(), [])
+
+    def test_each_kind_of_stop_gives_the_request_its_own_second_try(self):
+        later = gateway.NotSent("почтовый сервер отказался принять письмо: 451 4.7.1", gateway.PAUSE_TEMPORARY, "451 4.7.1 later")
+        # Сначала сервер не принял само письмо, потом временно не принял адрес. Причины разные: вторая не
+        # считается повтором первой, у заявки остается попытка.
+        self.request(1)
+        self.mail.plan["new1@example.com"] = later
+        with self.assertRaises(gateway.Held):
+            self.run_gateway("outbox")
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        self.mail.plan["new1@example.com"] = gateway.Refused(450, b"4.2.1 try again later")
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 0, ждут своей очереди: 1")
+        marks = json.loads((self.paths.state / "outbox-refused").read_text())["later"]
+        self.assertEqual(marks["1.json"]["why"], ["letter", "address"])
+        # Повтор той же причины заявку удаляет.
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 0, отброшено 1")
+        # В обратном порядке так же: после временного отказа адресу первый отказ принять письмо заявку не
+        # удаляет, даже если другой заявке письмо только что принято.
+        self.request(2, b"4.2.1 try again later", 450)
+        self.run_gateway("outbox")
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        self.request(3)
+        self.mail.plan["new2@example.com"] = later
+        with self.assertRaises(gateway.Held):
+            self.run_gateway("outbox")
+        self.assertEqual((self.mail.to(), self.waiting()), (["new3@example.com"], ["2.json"]))
+
+    def test_broken_conversation_in_the_queue_does_not_delay_the_issue(self):
+        self.request(1)
+        self.request(2)
+        self.mail.plan["new1@example.com"] = gateway.Unclear("письмо передавалось, но почтовый сервер оборвал разговор: SMTPServerDisconnected")
+        with self.assertRaisesRegex(gateway.Held, "оборвал разговор"):
+            self.run_gateway("outbox")
+        # Письмо могло уйти: заявка из очереди убрана и посчитана. Ждет четверть часа только очередь.
+        self.assertEqual(self.waiting(), ["2.json"])
+        self.assertEqual(gateway.spent(self.paths, self.clock, "confirm"), 1)
+        self.assertIn("письма подтверждения на паузе до 09.01.2027 11:15", self.run_gateway("outbox"))
+        self.assertEqual(gateway.pause_left(self.paths, self.clock), "")
+        self.clock += gateway.PAUSE_NETWORK + 1
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 1, отброшено 0")
+
+    def test_mail_server_that_does_not_answer_pauses_all_mail(self):
+        self.request(1)
+        self.mail.down = gateway.NotSent("не удалось подключиться к почтовому серверу", gateway.PAUSE_NETWORK)
+        with self.assertRaises(gateway.NotSent):
+            self.run_gateway("outbox")
+        # Сбой связи до первой заявки от заявок не зависит: ждет вся почта шлюза, заявка на месте без отметки.
+        self.assertEqual(self.waiting(), ["1.json"])
+        self.assertFalse((self.paths.state / "outbox-refused").exists())
+        self.assertIn("почта на паузе до 09.01.2027 11:15", self.run_gateway("outbox"))
+
+    def test_address_with_other_letters_never_reaches_the_mail_server(self):
+        bad = ["вася@example.com", "ivan@пример.com", "a..b@example.com", ".a@example.com", "a.@example.com", "a@-bad.com",
+               "a@bad-.com", "a@b", "a b@example.com", "a@example.c0m", "a'b@example.com", f"{'a' * 65}@example.com"]
+        for n, address in enumerate(bad):
+            self.queue(f"{n:02d}.json", json.dumps({"to": address, "key": "N" * 24}))
+        self.assertEqual(self.run_gateway("outbox"), f"письма со ссылкой подтверждения: отправлено 0, отброшено {len(bad)}")
+        # До почтового сервера такой адрес не доходит и почту на паузу не ставит.
+        self.assertEqual((self.mail.opened, self.mail.tried), (0, []))
+        for name in (gateway.PAUSE, gateway.CONFIRM_PAUSE):
+            self.assertEqual(gateway.pause_left(self.paths, self.clock, name), "")
+        for good in ("o.k+tag_1%x-y@sub.example-domain.com", "user@xn--80akhbyknj4f.xn--p1ai", "a@b.ru", f"{'a' * 64}@example.com"):
+            self.assertTrue(gateway.address_ok(good), good)
+        # Попал такой адрес в список сайта - письмо выпуска ему не отправляется, остальным уходит.
+        items = [{"email": "вася@example.com", "status": "confirmed", "key": "W" * 24, "confirmedAt": "2027-01-01T10:00:00Z"},
+                 {"email": "anna@example.com", "status": "confirmed", "key": KEYS["anna@example.com"], "confirmedAt": "2027-01-02T10:00:00Z"}]
+        (self.paths.site / "subscribers.json").write_text(json.dumps({"version": 1, "items": items}))
+        self.assertEqual(gateway.subscribers(self.paths), [("anna@example.com", KEYS["anna@example.com"])])
+
+    def test_journal_term_holds_when_nothing_is_sent(self):
+        self.prepare()
+        self.clock = NOON + 60
+        self.mail.plan["anna@example.com"] = gateway.Refused(550, b"5.1.1 no such user")
+        self.run_gateway("send 7", letter())
+        journal = self.paths.state / "log"
+        # Ни заявок, ни выпусков: журнал чистит обычный запуск по расписанию с пустой очередью.
+        self.clock = NOON + (gateway.LOG_DAYS - 1) * 24 * 3600
+        self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
+        self.assertIn("anna@example.com", journal.read_text())
+        self.clock = NOON + (gateway.LOG_DAYS + 1) * 24 * 3600
+        self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
+        self.assertNotIn("anna@example.com", journal.read_text())
+        self.assertEqual(journal.stat().st_mode & 0o077, 0)
+
+    def test_old_requests_leave_the_queue_during_a_pause_too(self):
+        self.request(1)
+        gateway.set_pause(self.paths, self.clock, 5 * 24 * 3600, "проверка")
+        self.clock += gateway.OUTBOX_MAX_AGE + 60
+        answer = self.run_gateway("outbox")
+        self.assertIn("почта на паузе", answer)
+        self.assertIn("В очереди подтверждений: 0", answer)
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.mail.opened, 0)
+
+    def test_unfinished_issue_keeps_no_addresses_after_three_days(self):
+        self.people(anna="confirmed", boris="confirmed", vera="confirmed")
+        self.addCleanup(setattr, gateway, "ISSUE_PER_DAY", gateway.ISSUE_PER_DAY)
+        gateway.ISSUE_PER_DAY = 2
+        self.prepare()
+        self.clock = NOON + 60
+        self.assertIn("остальным (1) письмо уйдет завтра", self.run_gateway("send 7", letter()))
+        started = self.paths.mark("7", "ledger")
+        self.assertIn("anna@example.com", started.read_text())
+        # Пока выпуск еще можно дослать, учет отправки на месте.
+        self.clock = NOON + gateway.FRESH - 60
+        self.run_gateway("tidy")
+        self.assertTrue(started.exists())
+        # Попытка перед самым концом срока его не продлевает: срок идет от начала отправки.
+        gateway.record(self.paths, "7", "vera@example.com", "failed", self.clock)
+        # Через трое суток после начала отправки выпуск уже не отправится: от учета остаются только числа.
+        self.clock = NOON + 60 + gateway.FRESH + 60
+        self.assertIn("в работе, отправлено 2", self.run_gateway("status 7"))
+        self.assertTrue(started.exists())  # status только читает
+        self.run_gateway("tidy")
+        self.assertIn("отправлено 2, выпуск закрыт без досылки: прошло больше 3 суток", self.run_gateway("status 7"))
+        self.assertFalse(started.exists())
+        mark = json.loads(self.paths.mark("7", "sent").read_text())
+        self.assertEqual((mark["sent"], mark["refused"], mark["unknown"], mark["stale"]), (2, 0, 0, True))
+        with self.assertRaisesRegex(gateway.GatewayError, "уже отправлено"):
+            self.run_gateway("send 7", letter())
+        with self.assertRaisesRegex(gateway.GatewayError, "страницу после отправки не меняем"):
+            self.run_gateway("publish 7", PAGE)
+        closed = [json.loads(line) for line in (self.paths.state / "log").read_text().splitlines() if '"closed"' in line]
+        self.assertEqual([(entry["number"], entry["sent"]) for entry in closed], [("7", 2)])
+        for path in self.paths.state.iterdir():
+            self.assertNotIn("@example.com", path.read_text(), path.name)
+
+    def test_one_subscriber_with_a_temporary_refusal_does_not_hold_the_issue_for_the_others(self):
+        self.prepare()
+        self.clock = NOON + 60
+        self.mail.plan["anna@example.com"] = gateway.Refused(450, b"4.2.1 The recipient has exceeded message rate limit")
+        with self.assertRaisesRegex(gateway.NotSent, "Отправлено сейчас: 0, осталось: 2"):
+            self.run_gateway("send 7", letter())
+        # Через час адрес, на котором отправка остановилась, идет последним: остальные получают выпуск.
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        with self.assertRaisesRegex(gateway.NotSent, "Отправлено сейчас: 1, осталось: 1"):
+            self.run_gateway("send 7", letter())
+        self.assertEqual(self.mail.tried[-3:], ["anna@example.com", "boris@example.com", "anna@example.com"])
+        self.assertEqual(self.mail.to(), ["vu@example.com", "boris@example.com"])
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        self.mail.plan.clear()
+        self.assertIn("отправлено подписчикам: 2", self.run_gateway("send 7", letter()))
+        self.assertEqual(self.mail.to().count("boris@example.com"), 1)
+
+    def test_words_of_the_mail_server_stay_in_the_journal_of_the_gateway(self):
+        # Почтовый сервер может назвать получателя в ответе, и не только адресом. В ответ шлюза, в запись
+        # паузы и в status идет только код ответа. Слова сервера целиком остаются в журнале шлюза.
+        words = "user anna in domain example.com is over quota, <anna@example.com>"
+        self.prepare()
+        self.clock = NOON + 60
+        self.mail.plan["anna@example.com"] = gateway.Refused(451, f"4.7.1 {words}".encode())
+        with self.assertRaises(gateway.NotSent) as failed:
+            self.run_gateway("send 7", letter())
+        self.assertIn("временно не принимает письма: 451 4.7.1. Отправлено сейчас: 0", str(failed.exception))
+        seen = [str(failed.exception), (self.paths.state / gateway.PAUSE).read_text(), self.run_gateway("status 7")]
+        self.assertIn("почта на паузе", seen[-1])
+        # То же с ответом о ящике отправителя.
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        self.request(1, f"5.7.1 {words}".encode())
+        self.mail.own = (550, f"550 5.7.1 {words}")
+        with self.assertRaises(gateway.NotSent) as blocked:
+            self.run_gateway("outbox")
+        seen += [str(blocked.exception), (self.paths.state / gateway.PAUSE).read_text(), self.run_gateway("status 7")]
+        for text in seen:
+            for mark in ("anna", "example.com", "quota"):
+                self.assertNotIn(mark, text)
+        self.assertEqual((self.paths.state / "log").read_text().count(words), 2)
+
+    def test_refused_control_copy_pauses_the_mail(self):
+        # Сервер не принял письмо на сам ящик отправителя: так выглядит ограничение ящика. Шлюз ждет, а не
+        # повторяет попытку при каждом заходе наблюдателя.
+        self.run_gateway("publish 7", PAGE)
+        self.mail.plan["vu@example.com"] = gateway.Refused(550, b"5.7.1 sending limit exceeded")
+        with self.assertRaisesRegex(gateway.NotSent, r"не принял адрес отправителя: 550 5\.7\.1$"):
+            self.run_gateway("test 7", letter())
+        opened = self.mail.opened
+        with self.assertRaisesRegex(gateway.GatewayError, "почта на паузе до 10.01.2027 11:10"):
+            self.run_gateway("test 7", letter())
+        self.assertEqual(self.mail.opened, opened)
+        # После временного отказа пауза на час.
+        self.clock += gateway.PAUSE_REFUSED + 1
+        self.mail.plan["vu@example.com"] = gateway.Refused(451, b"4.7.1 try again later")
+        with self.assertRaises(gateway.NotSent):
+            self.run_gateway("test 7", letter())
+        self.assertIn("почта на паузе до 10.01.2027 12:10", self.run_gateway("status 7"))
+
+    def test_conversation_broken_before_the_letter_is_retried_for_that_subscriber(self):
+        # Разговор оборвался до передачи письма: оно точно не ушло, адрес получит его после паузы.
+        self.prepare()
+        self.clock = NOON + 60
+        self.mail.plan["anna@example.com"] = gateway.Broken("почтовый сервер оборвал разговор до передачи письма: SMTPServerDisconnected", gateway.PAUSE_NETWORK)
+        with self.assertRaisesRegex(gateway.NotSent, "Отправлено сейчас: 0, осталось: 2"):
+            self.run_gateway("send 7", letter())
+        self.mail.plan.clear()
+        self.clock += gateway.PAUSE_NETWORK + 1
+        answer = self.run_gateway("send 7", letter())
+        self.assertIn("отправлено подписчикам: 2", answer)
+        self.assertNotIn("итог неизвестен", answer)
+        self.assertEqual(sorted(self.mail.to()), ["anna@example.com", "boris@example.com", "vu@example.com", "vu@example.com"])
+
+    def test_subscriber_with_a_temporary_refusal_waits_behind_the_daily_limit(self):
+        self.people(anna="confirmed", boris="confirmed", vera="confirmed")
+        self.addCleanup(setattr, gateway, "ISSUE_PER_DAY", gateway.ISSUE_PER_DAY)
+        gateway.ISSUE_PER_DAY = 2
+        self.prepare()
+        self.clock = NOON + 60
+        self.mail.plan["anna@example.com"] = gateway.Refused(450, b"4.2.1 try again later")
+        with self.assertRaises(gateway.NotSent):
+            self.run_gateway("send 7", letter())
+        self.mail.plan.clear()
+        self.clock += gateway.PAUSE_TEMPORARY + 1
+        # Суточного лимита хватает на двоих: первыми идут те, на ком отправка не останавливалась.
+        self.assertIn("остальным (1) письмо уйдет завтра", self.run_gateway("send 7", letter()))
+        self.assertEqual(self.mail.to()[1:], ["boris@example.com", "vera@example.com"])
+        self.clock += 24 * 3600
+        self.assertIn("отправлено подписчикам: 3", self.run_gateway("send 7", letter()))
+        for address in KEYS:
+            self.assertEqual(self.mail.to().count(address), 1, address)
+
+    def test_tidy_keeps_the_terms_and_never_talks_to_the_mail_server(self):
+        self.prepare()
+        self.clock = NOON + 60
+        self.mail.plan["anna@example.com"] = gateway.Refused(550, b"5.1.1 no such user")
+        self.run_gateway("send 7", letter())
+        opened = self.mail.opened
+        (self.paths.config / "mail.json").unlink()  # настройки почты этой команде не нужны
+        gateway.set_pause(self.paths, self.clock, 3600, "проверка")
+        gateway.set_pause(self.paths, self.clock, 3600, "проверка", gateway.CONFIRM_PAUSE)
+        self.request(1)
+        self.queue("2.json", json.dumps({"to": "вася@example.com", "key": "N" * 24}))
+        journal = self.paths.state / "log"
+        self.assertIn("anna@example.com", journal.read_text())
+        # Рассылка остановлена: очередь не разбирается. Раз в час работает только эта команда.
+        self.assertEqual(self.run_gateway("tidy"), "сроки хранения проверены")
+        self.assertEqual(self.waiting(), ["1.json"])
+        self.clock += gateway.OUTBOX_MAX_AGE + 60
+        self.assertEqual(self.run_gateway("tidy"), "сроки хранения проверены")
+        self.assertEqual(self.waiting(), [])
+        # Паузы кончились: записи с причиной удалены.
+        self.assertFalse((self.paths.state / gateway.PAUSE).exists())
+        self.assertFalse((self.paths.state / gateway.CONFIRM_PAUSE).exists())
+        self.clock = NOON + (gateway.LOG_DAYS + 1) * 24 * 3600
+        self.run_gateway("tidy")
+        self.assertNotIn("anna@example.com", journal.read_text())
+        self.assertEqual(self.mail.opened, opened)
+
+    def test_ledger_left_next_to_the_sent_mark_is_removed_at_once(self):
+        self.prepare()
+        self.clock = NOON + 60
+        self.run_gateway("send 7", letter())
+        # Сбой между отметкой об отправке и удалением учета: учет с адресами остался на диске.
+        gateway.record(self.paths, "7", "anna@example.com", "sent", self.clock)
+        mark = self.paths.mark("7", "sent").read_text()
+        self.run_gateway("tidy")
+        self.assertFalse(self.paths.mark("7", "ledger").exists())
+        self.assertEqual(self.paths.mark("7", "sent").read_text(), mark)
+
+    def test_stale_issue_gets_its_mark_before_the_ledger_is_removed(self):
+        self.people(anna="confirmed", boris="confirmed", vera="confirmed")
+        self.addCleanup(setattr, gateway, "ISSUE_PER_DAY", gateway.ISSUE_PER_DAY)
+        gateway.ISSUE_PER_DAY = 2
+        self.prepare()
+        self.clock = NOON + 60
+        self.run_gateway("send 7", letter())
+        started, mark = self.paths.mark("7", "ledger"), self.paths.mark("7", "sent")
+        self.clock += gateway.FRESH + 60
+        # Запуск оборвался сразу после записи отметки: учет с адресами еще на диске.
+        write = gateway.write_atomic
+        self.addCleanup(setattr, gateway, "write_atomic", write)
+
+        def cut(target: Path, data: bytes, mode: int) -> None:
+            write(target, data, mode)
+            if target == mark:
+                raise KeyboardInterrupt
+
+        gateway.write_atomic = cut
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_gateway("tidy")
+        gateway.write_atomic = write
+        self.assertEqual((mark.exists(), started.exists()), (True, True))
+        # Выпуск уже закрыт для отправки, а следующий запуск убирает учет.
+        with self.assertRaisesRegex(gateway.GatewayError, "уже отправлено"):
+            self.run_gateway("send 7", letter())
+        self.assertFalse(started.exists())
+
+    def test_status_only_reads(self):
+        # status запускают и руками, от другого пользователя: он ничего не пишет и не удаляет.
+        self.prepare()
+        (self.paths.state / ".log.4242.tmp").write_text("остаток сбоя")
+        gateway.set_pause(self.paths, self.clock, 3600, "проверка")
+        self.clock += 40 * 24 * 3600  # пауза кончилась, строкам журнала больше 30 дней
+
+        def snapshot() -> dict:
+            return {item.name: (item.read_bytes(), item.stat().st_mtime_ns) for item in self.paths.state.iterdir() if item.name != "lock"}
+
+        before = snapshot()
+        self.assertIn("почта работает", self.run_gateway("status 7"))
+        self.assertEqual(snapshot(), before)
+        self.run_gateway("tidy")
+        self.assertNotEqual(snapshot(), before)
+
+    def test_damaged_ledger_stops_the_issue_and_nothing_else(self):
+        self.prepare()
+        self.clock = NOON + 60
+        started = self.paths.mark("7", "ledger")
+        started.write_bytes(b"\xff\xfe not a record\n")
+        os.utime(started, (self.clock, self.clock))
+        # По такому учету не видно, кому письмо уже ушло: выпуск не отправляется, остальное работает.
+        with self.assertRaisesRegex(gateway.GatewayError, "учет отправки выпуска 7 не читается"):
+            self.run_gateway("send 7", letter())
+        self.assertEqual(self.mail.to(), ["vu@example.com"])
+        self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
+        self.assertIn("в работе, отправлено 0", self.run_gateway("status 7"))
+        self.assertTrue(started.exists())
+        # Через трое суток шлюз закрывает и такой учет: адреса не остаются на диске.
+        self.clock += gateway.FRESH + 60
+        self.assertEqual(self.run_gateway("tidy"), "сроки хранения проверены")
+        self.assertFalse(started.exists())
+        self.assertTrue(json.loads(self.paths.mark("7", "sent").read_text())["stale"])
+
+    def test_cut_ledger_line_does_not_swallow_the_next_record(self):
+        # Запуск оборвали на середине записи. Следующая запись начинается с новой строки и читается.
+        started = self.paths.mark("7", "ledger")
+        started.write_text('{"a": "anna@example.com", "s": "sent", "t": 1}\n{"a": "boris@example.com", "s": "sen')
+        gateway.record(self.paths, "7", "vera@example.com", "sending", self.clock)
+        gateway.record(self.paths, "7", "vera@example.com", "sent", self.clock)
+        self.assertEqual(gateway.ledger(self.paths, "7"), {"anna@example.com": "sent", "vera@example.com": "sent"})
+        self.assertEqual(len(started.read_text().splitlines()), 4)
+
+    def test_leftovers_of_a_broken_write_are_removed(self):
+        # Обрыв записи журнала оставляет его временную копию с адресами.
+        stray = [self.paths.state / ".log.4242.tmp", self.paths.state / ".7.sent.4242.tmp"]
+        for path in stray:
+            path.write_text('{"address": "anna@example.com"}')
+        keep = self.paths.state / "watch.log"
+        keep.write_text("журнал наблюдателя")
+        self.assertEqual(self.run_gateway("outbox"), "очередь подтверждений пуста")
+        self.assertEqual([path.exists() for path in stray], [False, False])
+        self.assertTrue(keep.exists())
+
+    def test_spoiled_records_do_not_stop_the_gateway(self):
+        deep = "[" * 100000 + "]" * 100000
+        for content, paused in (('{"until": NaN, "why": "x"}', False), ('{"until": "скоро"}', False), ("{", False), (deep, False),
+                                ('{"until": ' + "9" * 400 + ', "why": "x"}', False),
+                                ('{"until": 1e300, "why": "x"}', True), ('{"until": Infinity, "why": "x"}', True)):
+            (self.paths.state / gateway.PAUSE).write_text(content)
+            self.assertEqual("почта на паузе до" in self.run_gateway("status 7"), paused, content[:40])
+            self.assertEqual("почта на паузе до" in gateway.pause_left(self.paths, self.clock), paused, content[:40])
+        (self.paths.state / "outbox-refused").write_text(
+            '{"later": {"1.json": "скоро", "2.json": NaN, "3.json": {"at": ' + "9" * 400 + ', "why": ["address"]}, "4.json": {"at": 1, "why": 5}}}')
+        for n in (1, 2, 3, 4):
+            self.request(n)
+        self.assertEqual(self.run_gateway("outbox"), "почта на паузе до 06.01.2037 11:00 по Москве: x. В очереди подтверждений: 4")
+        (self.paths.state / gateway.PAUSE).unlink()
+        self.assertEqual(self.run_gateway("outbox"), "письма со ссылкой подтверждения: отправлено 4, отброшено 0")
+        # Время записи в учете испорчено: по такой строке шлюз о сроке выпуска не судит и выпуск не закрывает.
+        self.prepare()
+        self.clock = NOON + 60
+        started = self.paths.mark("7", "ledger")
+        started.write_text('{"a": "anna@example.com", "s": "sent", "t": NaN}\n{"a": "x@example.com", "s": "sent", "t": ' + "9" * 400 + '}\n'
+                           + deep + '\n{"a": "boris@example.com", "s": "sending", "t": %d}\n' % self.clock)
+        self.run_gateway("tidy")
+        self.assertTrue(started.exists())
+        self.assertEqual(gateway.ledger(self.paths, "7")["boris@example.com"], "sending")
+
     def test_own_words_of_the_gateway_follow_the_text_rules(self):
         message = gateway.confirmation({"from": "vu@example.com", "name": "Виктория Уткина"}, "new@example.com", "N" * 24)
         for part in (message.get_body(("plain",)).get_content(), message.get_body(("html",)).get_content()):
@@ -324,6 +900,193 @@ class GatewayTest(unittest.TestCase):
             self.run_gateway("publish 7", b"<!doctype html><p>page</p>")
         with self.assertRaisesRegex(gateway.GatewayError, "сначала опубликуйте страницу"):
             self.run_gateway("test 7", letter())
+
+
+CUT = object()  # сценарий сервера: оборвать соединение вместо ответа
+ANSWERS = {"HELLO": "220 test ESMTP", "EHLO": "250-test\r\n250 AUTH PLAIN LOGIN", "AUTH": "235 2.7.0 ok", "MAIL": "250 2.1.0 ok",
+           "RCPT": "250 2.1.5 ok", "DATA": "354 go ahead", "LETTER": "250 2.0.0 queued", "RSET": "250 2.0.0 ok", "QUIT": "221 2.0.0 bye"}
+
+
+class Server(threading.Thread):
+    """Почтовый сервер на одно соединение. script(команда, строка) дает ответ: None - обычный ответ, CUT - обрыв.
+    HELLO - приветствие сервера, LETTER - ответ на переданное письмо. Что сказал клиент, копится в heard."""
+
+    def __init__(self, sock: socket.socket, script, heard: list[str]):
+        super().__init__(daemon=True)
+        self.sock, self.script, self.heard = sock, script, heard
+
+    def run(self) -> None:
+        try:
+            reader = self.sock.makefile("rb")
+            verb, line = "HELLO", ""
+            while True:
+                reply = self.script(verb, line)
+                if reply is CUT:
+                    return
+                reply = ANSWERS.get(verb, "502 5.5.2 unknown command") if reply is None else reply
+                self.sock.sendall((reply + "\r\n").encode())
+                if verb == "QUIT":
+                    return
+                if verb == "DATA" and reply.startswith("354"):
+                    while reader.readline() not in (b".\r\n", b""):
+                        pass
+                    verb, line = "LETTER", ""
+                    self.heard.append("LETTER")
+                    continue
+                raw = reader.readline()
+                if not raw:
+                    return
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                verb = line.split(" ", 1)[0].upper()
+                self.heard.append("AUTH" if verb == "AUTH" else line.lower())
+        except OSError:
+            pass
+        finally:
+            self.sock.close()
+
+
+class Pair(smtplib.SMTP):
+    """smtplib без сети: вместо почтового сервера - сценарий на другом конце пары сокетов."""
+
+    script = staticmethod(lambda verb, line: None)
+    heard: list[str] = []
+
+    def __init__(self, host, port, context=None, timeout=60):
+        super().__init__(host, port, local_hostname="gateway.test", timeout=5)
+
+    def _get_socket(self, host, port, timeout):
+        mine, theirs = socket.socketpair()
+        mine.settimeout(5)
+        Server(theirs, type(self).script, type(self).heard).start()
+        return mine
+
+
+class ConnectionTest(unittest.TestCase):
+    """Класс Smtp и настоящий разговор smtplib с почтовым сервером: что шлюз говорит серверу и как понимает ответы."""
+
+    MAIL = {"host": "smtp.example.com", "port": 465, "user": "vu@example.com", "password": "x", "from": "vu@example.com", "name": "Виктория Уткина"}
+
+    def setUp(self):
+        self.addCleanup(setattr, smtplib, "SMTP_SSL", smtplib.SMTP_SSL)
+        smtplib.SMTP_SSL = Pair
+        self.addCleanup(setattr, gateway, "BETWEEN", gateway.BETWEEN)
+        gateway.BETWEEN = 0
+        self.heard: list[str] = []
+        Pair.heard = self.heard
+        self.server(lambda verb, line: None)
+
+    def server(self, script) -> None:
+        Pair.script = staticmethod(script)
+
+    def letter(self, to: str = "new@example.com"):
+        return gateway.confirmation(self.MAIL, to, "N" * 24), to
+
+    def test_letter_and_question_about_the_mailbox_as_the_server_hears_them(self):
+        smtp = gateway.Smtp(self.MAIL)
+        smtp.send(*self.letter())
+        # Вопрос о ящике отправителя: письмо начато и отменено, само письмо не передается.
+        self.assertEqual(smtp.probe("vu@example.com"), (250, "250 2.1.5 ok"))
+        smtp.close()
+        self.assertEqual(self.heard, ["ehlo gateway.test", "AUTH", "mail from:<vu@example.com>", "rcpt to:<new@example.com>", "data", "LETTER",
+                                      "mail from:<vu@example.com>", "rcpt to:<vu@example.com>", "rset", "quit"])
+
+    def test_refusals_of_the_server_are_told_apart_by_the_step(self):
+        words = "<new@example.com> user new in domain example.com"
+        cases = (("RCPT", f"550 5.1.1 {words}", gateway.Refused, None),
+                 ("RCPT", f"421 4.7.0 {words}", gateway.Refused, None),
+                 ("MAIL", f"451 4.7.1 {words}", gateway.SenderRefused, gateway.PAUSE_TEMPORARY),
+                 ("MAIL", f"550 5.7.1 {words}", gateway.SenderRefused, gateway.PAUSE_REFUSED),
+                 ("DATA", f"554 5.7.1 {words}", gateway.NotSent, gateway.PAUSE_REFUSED),
+                 ("LETTER", f"554 5.7.1 {words}", gateway.NotSent, gateway.PAUSE_REFUSED),
+                 ("LETTER", f"451 4.7.1 {words}", gateway.NotSent, gateway.PAUSE_TEMPORARY),
+                 # Обрыв до команды DATA: письмо точно не ушло. С нее начиная - неизвестно.
+                 ("MAIL", CUT, gateway.Broken, gateway.PAUSE_NETWORK),
+                 ("RCPT", CUT, gateway.Broken, gateway.PAUSE_NETWORK),
+                 ("DATA", CUT, gateway.Unclear, None),
+                 ("LETTER", CUT, gateway.Unclear, None))
+        for step, reply, kind, pause in cases:
+            with self.subTest(step=step, reply=reply if reply is CUT else reply[:3]):
+                self.server(lambda verb, line: reply if verb == step else None)
+                smtp = gateway.Smtp(self.MAIL)
+                with self.assertRaises(kind) as failed:
+                    smtp.send(*self.letter())
+                smtp.close()
+                self.assertIs(type(failed.exception), kind)
+                if kind is gateway.Refused:
+                    # Ответ об адресе идет в журнал шлюза целиком: там он хранится 30 дней.
+                    self.assertEqual((failed.exception.code, failed.exception.reply), (int(reply[:3]), reply))
+                    continue
+                # В тексте для ответа шлюза - только код. Слова сервера лежат отдельно, для журнала шлюза.
+                for mark in ("new@", "example.com", "user new"):
+                    self.assertNotIn(mark, str(failed.exception))
+                if reply is not CUT:
+                    self.assertIn(reply[:9], str(failed.exception))
+                    self.assertEqual(failed.exception.reply, reply)
+                if pause:
+                    self.assertEqual(failed.exception.pause, pause)
+
+    def test_question_about_the_mailbox_gives_the_code_of_the_server(self):
+        for step, reply, expected in (("RCPT", "550 5.7.1 <vu@example.com> sending limit exceeded", 550), ("MAIL", "451 4.7.1 try again later", 451),
+                                      ("RCPT", "251 2.1.5 will forward", 251)):
+            with self.subTest(reply=reply):
+                self.heard.clear()
+                self.server(lambda verb, line: reply if verb == step else None)
+                smtp = gateway.Smtp(self.MAIL)
+                self.assertEqual(smtp.probe("vu@example.com"), (expected, reply))
+                smtp.close()
+                self.assertNotIn("data", self.heard)
+        # Ответ о ящике уже получен: обрыв на отмене начатого письма его не меняет.
+        self.server(lambda verb, line: CUT if verb == "RSET" else None)
+        smtp = gateway.Smtp(self.MAIL)
+        self.assertEqual(smtp.probe("vu@example.com")[0], 250)
+        smtp.close()
+        # Обрыв до ответа: спросить не удалось.
+        self.server(lambda verb, line: CUT if verb == "MAIL" else None)
+        smtp = gateway.Smtp(self.MAIL)
+        with self.assertRaises(gateway.Broken):
+            smtp.probe("vu@example.com")
+        smtp.close()
+
+    def test_only_a_refused_password_pauses_the_mail_for_a_day(self):
+        cases = (("AUTH", "535 5.7.8 Error: authentication failed for vu@example.com", gateway.PAUSE_REFUSED, "не принял логин или пароль приложения: 535 5.7.8"),
+                 ("AUTH", "454 4.7.0 Temporary authentication failure", gateway.PAUSE_TEMPORARY, "временно не пускает в ящик: 454 4.7.0"),
+                 ("AUTH", CUT, gateway.PAUSE_NETWORK, "вход на почтовый сервер оборвался"),
+                 ("EHLO", "421 4.7.0 Too many connections", gateway.PAUSE_NETWORK, "вход на почтовый сервер оборвался"),
+                 ("HELLO", "421 4.7.0 Try again later", gateway.PAUSE_NETWORK, "не удалось подключиться к почтовому серверу"),
+                 ("HELLO", CUT, gateway.PAUSE_NETWORK, "не удалось подключиться к почтовому серверу"))
+        for step, reply, pause, words in cases:
+            with self.subTest(step=step, reply=reply if reply is CUT else reply[:3]):
+                self.server(lambda verb, line: reply if verb == step else None)
+                with self.assertRaises(gateway.NotSent) as failed:
+                    gateway.Smtp(self.MAIL)
+                self.assertEqual(failed.exception.pause, pause)
+                self.assertIn(words, str(failed.exception))
+                self.assertNotIn("@", str(failed.exception))
+
+    def test_refused_request_is_judged_on_a_second_connection(self):
+        """Вся цепочка без подмен: очередь, настоящий класс Smtp, два соединения с сервером."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        paths = gateway.Paths(config=tmp / "etc", state=tmp / "state", pages=tmp / "www", site=tmp / "site")
+        for folder in (paths.config, paths.state, paths.pages, paths.site / "outbox"):
+            folder.mkdir(parents=True)
+        (paths.config / "mail.json").write_text(json.dumps(self.MAIL))
+        now = NOON - 3600
+        for n, address in enumerate(("gone@example.com", "new@example.com"), 1):
+            item = paths.site / "outbox" / f"{n}.json"
+            item.write_text(json.dumps({"to": address, "key": "N" * 24}))
+            os.utime(item, (now, now))
+        self.server(lambda verb, line: "550 5.1.1 no such user" if verb == "RCPT" and "gone@" in line else None)
+        answer = gateway.run("outbox", io.BytesIO(b""), paths, now=lambda: now)
+        self.assertEqual(answer, "письма со ссылкой подтверждения: отправлено 0, отброшено 1, ждут своей очереди: 1")
+        # Первое соединение закрыто до второго. На втором - только вопрос о ящике отправителя, без письма.
+        self.assertEqual(self.heard, ["ehlo gateway.test", "AUTH", "mail from:<vu@example.com>", "rcpt to:<gone@example.com>", "rset", "quit",
+                                      "ehlo gateway.test", "AUTH", "mail from:<vu@example.com>", "rcpt to:<vu@example.com>", "rset", "quit"])
+        self.heard.clear()
+        answer = gateway.run("outbox", io.BytesIO(b""), paths, now=lambda: now + 60)
+        self.assertEqual(answer, "письма со ссылкой подтверждения: отправлено 1, отброшено 0")
+        self.assertEqual(self.heard, ["ehlo gateway.test", "AUTH", "mail from:<vu@example.com>", "rcpt to:<new@example.com>", "data", "LETTER", "quit"])
+        self.assertFalse((paths.state / gateway.PAUSE).exists() or (paths.state / gateway.CONFIRM_PAUSE).exists())
 
 
 if __name__ == "__main__":

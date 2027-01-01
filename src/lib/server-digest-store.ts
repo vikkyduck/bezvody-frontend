@@ -10,7 +10,9 @@
  */
 import {
   BACKUP_DAYS,
+  PENDING_DAYS,
   REQUESTS_PER_HOUR,
+  addressHint,
   cleanEmail,
   confirm,
   emptyStore,
@@ -165,7 +167,7 @@ export async function subscribeRequest(
   // Поле-ловушка: человек его не видит, а робот заполняет. Роботу отвечаем как всем.
   if (String(data.trap ?? "").trim()) return { ok: true };
   const email = cleanEmail(data.email);
-  if (!email) return { ok: false, error: "Проверьте, пожалуйста, адрес почты" };
+  if (!email) return { ok: false, error: addressHint(data.email) };
   if (data.consent !== true)
     return { ok: false, error: "Для подписки нужно согласие на обработку адреса" };
   if (!allowed("subscribe", ip, now)) return { ok: false, error: TOO_OFTEN };
@@ -232,13 +234,24 @@ export async function unsubscribeByKey(key: unknown, now = Date.now()): Promise<
   }
 }
 
+/**
+ * Адрес, который удаляют из списка. Правило формы к нему не применяется: запись в списке
+ * могла появиться при другом правиле, а убрать ее человек и администратор должны всегда.
+ */
+function addressToRemove(raw: unknown): string | null {
+  const value = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  return value.length <= 254 && /^\S+@\S+$/.test(value) ? value : null;
+}
+
 /** Отписка по адресу, без ссылки. Ответ один и тот же, был адрес в списке или нет. */
 export async function unsubscribeByEmail(
   raw: unknown,
   ip: string,
   now = Date.now(),
 ): Promise<DigestAnswer> {
-  const email = cleanEmail(raw);
+  const email = addressToRemove(raw);
   if (!email) return { ok: false, error: "Проверьте, пожалуйста, адрес почты" };
   if (!allowed("unsubscribe", ip, now)) return { ok: false, error: TOO_OFTEN };
   try {
@@ -269,14 +282,46 @@ export async function oneClick(request: Request): Promise<Response> {
 // ── Сроки хранения ────────────────────────────────────────────────────────────
 
 /**
- * Уборка по расписанию из src/server.ts. Адрес, который не подтвердили за 7 дней, и копии
- * списка старше 14 дней удаляются, даже если на форму никто не заходит: сроки названы в
- * политике. Пока списка нет, уборка ничего не создает.
+ * Заявки в очереди писем разбирает и удаляет шлюз: негодные и те, что старше двух суток.
+ * Сайт на шлюз не полагается: если тот не работает, файлы с адресами остались бы лежать.
+ * Поэтому заявку старше срока неподтвержденного адреса сайт удаляет сам. Время заявки
+ * стоит в начале имени файла.
+ */
+async function dropOldRequests(now: number): Promise<void> {
+  const { readdir, unlink } = await import("node:fs/promises");
+  const box = `${dir()}/outbox`;
+  const edge = now - PENDING_DAYS * 24 * 3600 * 1000;
+  for (const name of await readdir(box).catch(() => [] as string[])) {
+    const queuedAt = Number(/^(\d+)-.+\.(?:json|tmp)$/.exec(name)?.[1]);
+    if (queuedAt && queuedAt <= edge) await unlink(`${box}/${name}`).catch(() => undefined);
+  }
+}
+
+/**
+ * Обрыв записи списка оставляет его временную копию с адресами. Запись занимает доли
+ * секунды, поэтому копия старше часа - остаток сбоя.
+ */
+async function dropStrayCopies(now: number): Promise<void> {
+  const { readdir, stat, unlink } = await import("node:fs/promises");
+  for (const name of await readdir(dir()).catch(() => [] as string[])) {
+    if (!/^subscribers\.json\..+\.tmp$/.test(name)) continue;
+    const info = await stat(`${dir()}/${name}`).catch(() => null);
+    if (info && info.mtimeMs <= now - 3600 * 1000)
+      await unlink(`${dir()}/${name}`).catch(() => undefined);
+  }
+}
+
+/**
+ * Уборка по расписанию из src/server.ts. Адрес, который не подтвердили за 7 дней, заявка в
+ * очереди писем старше 7 дней и копии списка старше 14 дней удаляются, даже если на форму
+ * никто не заходит: сроки названы в политике. Пока списка нет, уборка ничего не создает.
  */
 export async function sweep(now = Date.now()): Promise<void> {
   try {
     await locked(async () => {
       const { stat } = await import("node:fs/promises");
+      await dropOldRequests(now);
+      await dropStrayCopies(now);
       if (!(await stat(storeFile()).catch(() => null))) return;
       const before = await read();
       const next = tidy(before, now);
@@ -305,7 +350,7 @@ export async function list(now = Date.now()): Promise<DigestList> {
 
 /** Убрать адрес вручную: почтовый сервер сообщил, что такого ящика нет, или человек попросил письмом. */
 export async function remove(raw: unknown, now = Date.now()): Promise<DigestAnswer> {
-  const email = cleanEmail(raw);
+  const email = addressToRemove(raw);
   if (!email) return { ok: false, error: "Проверьте, пожалуйста, адрес почты" };
   try {
     return await locked(async () => {

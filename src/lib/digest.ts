@@ -56,15 +56,25 @@ export type Store = {
 export const emptyStore = (): Store => ({ version: 1, items: [], day: { date: "", letters: 0 } });
 
 // То же правило, что в deploy/digest_gateway.py: адрес, который принял сайт, примет и шлюз.
-const EMAIL = /^[^@\s<>"',;:\\]+@[^@\s<>"',;:\\]+\.[a-zA-Z]{2,}$/;
+// Только латиница: до знака @ буквы, цифры и знаки _ % + -, точка стоит только между ними.
+// Домен - метки из букв, цифр и дефиса. Адрес с другими буквами почта шлюза не отправляет.
+const EMAIL =
+  /^[a-z0-9_%+-]+(?:\.[a-z0-9_%+-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{2,59})$/;
 const KEY = /^[A-Za-z0-9_-]{20,64}$/;
 
 export function cleanEmail(raw: unknown): string | null {
   const value = String(raw ?? "")
     .trim()
     .toLowerCase();
-  return value.length <= 254 && EMAIL.test(value) ? value : null;
+  // 254 знака на весь адрес и 64 до знака @: длины из RFC 5321.
+  return value.length <= 254 && value.indexOf("@") <= 64 && EMAIL.test(value) ? value : null;
 }
+
+/** Ответ формы на адрес, который не прошел проверку. У адреса с буквами не на латинице своя подсказка. */
+export const addressHint = (raw: unknown): string =>
+  /\P{ASCII}/u.test(String(raw ?? "").trim())
+    ? "Рассылка работает с адресами на латинице. Проверьте, пожалуйста, адрес почты"
+    : "Проверьте, пожалуйста, адрес почты";
 
 export const looksLikeKey = (raw: unknown): raw is string =>
   typeof raw === "string" && KEY.test(raw);

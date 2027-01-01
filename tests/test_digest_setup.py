@@ -96,6 +96,24 @@ class DigestSetupTest(unittest.TestCase):
         # Паузу почты повторная установка не снимает: это делает только --resume.
         self.assertNotIn("state/pause", text)
 
+    def test_terms_are_kept_by_a_timer_of_their_own(self):
+        """Сроки хранения названы в политике. Их держит отдельный таймер: остановка рассылки его не выключает."""
+        self.run_setup()
+        text = (self.state / "upload" / "apply-digest.sh").read_text(encoding="utf-8")
+        for line in ("'/usr/local/sbin/nowater-digest tidy' '/var/lib/nowater-digest/state /var/lib/nowater-digest/site/outbox'",
+                     "cat > /etc/systemd/system/nowater-digest-tidy.timer <<'UNIT'",
+                     "OnCalendar=hourly",
+                     # Сроки считаются по часам сервера: службы ждут, пока часы сверены.
+                     "After=network-online.target time-sync.target",
+                     "systemctl enable --now nowater-digest-tidy.timer",
+                     "for name in tidy outbox watch; do"):
+            self.assertIn(line, text)
+        # Команду tidy знает шлюз, и почтовый сервер ей не нужен.
+        gateway = (ROOT / "deploy" / "digest_gateway.py").read_text(encoding="utf-8")
+        self.assertIn('if words == ["tidy"]:', gateway)
+        self.assertEqual(self.run_setup("--off").returncode, 0)
+        self.assertNotIn("tidy", (self.state / "ssh.log").read_text(encoding="utf-8").splitlines()[-1])
+
     def test_server_part_waits_for_the_shared_deploy_lock(self):
         """Настройку nginx меняют три скрипта, а обновление радара из main берет тот же замок: работают по очереди."""
         self.run_setup()
@@ -118,9 +136,21 @@ class DigestSetupTest(unittest.TestCase):
     def test_off_and_resume(self):
         self.assertEqual(self.run_setup("--off").returncode, 0)
         self.assertEqual(self.run_setup("--resume").returncode, 0)
-        calls = (self.state / "ssh.log").read_text(encoding="utf-8")
-        self.assertIn("systemctl disable --now nowater-digest-watch.timer nowater-digest-outbox.timer", calls)
-        self.assertIn("rm -f /var/lib/nowater-digest/state/pause", calls)
+        off, resume = (self.state / "ssh.log").read_text(encoding="utf-8").splitlines()
+        timers = "systemctl disable --now nowater-digest-watch.timer nowater-digest-outbox.timer"
+        services = "systemctl stop nowater-digest-watch.service nowater-digest-outbox.service"
+        # Отключить таймеры мало: запуск, который уже идет, продолжал бы отправлять письма. Сначала таймеры, потом службы.
+        self.assertIn(timers, off)
+        self.assertIn(services, off)
+        self.assertLess(off.index(timers), off.index(services))
+        self.assertIn("&& " + services + " && echo", off)
+        # --resume снимает обе паузы шлюза и счет отказов в очереди подтверждений. Имена файлов задает шлюз.
+        gateway = (ROOT / "deploy" / "digest_gateway.py").read_text(encoding="utf-8")
+        for name, where in (("pause", 'PAUSE = "pause"'), ("outbox-pause", 'CONFIRM_PAUSE = "outbox-pause"'),
+                            ("outbox-refused", 'paths.state / "outbox-refused"')):
+            self.assertIn(where, gateway, name)
+            self.assertIn(f"/var/lib/nowater-digest/state/{name} ", resume, name)
+        self.assertIn("/var/lib/nowater-digest/state/*.failed", resume)
         self.assertEqual(self.run_setup("--wrong").returncode, 2)
 
 

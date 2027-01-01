@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +22,7 @@ import {
   MAX_LETTERS,
   PENDING_DAYS,
   REQUESTS_PER_HOUR,
+  addressHint,
   cleanEmail,
   confirm,
   emptyStore,
@@ -59,20 +61,72 @@ let visitor = 0;
 /** Новый адрес сети на каждую заявку: ограничение частоты проверяет отдельный тест. */
 const ip = () => `203.0.113.${++visitor}`;
 
-test("address is cleaned the same way the gateway checks it", () => {
+/** Адреса, которые сайт и шлюз принимают, и адреса, которые оба отклоняют. */
+const GOOD_ADDRESSES = [
+  "reader@example.com",
+  "o.k+tag_1%x-y@sub.example-domain.com",
+  "user@xn--80akhbyknj4f.xn--p1ai",
+  "a@b.ru",
+  `${"a".repeat(64)}@example.com`,
+];
+const BAD_ADDRESSES = [
+  "",
+  "reader",
+  "reader@example",
+  "a b@example.com",
+  "<x>@example.com",
+  "a@b@c.ru",
+  `${"a".repeat(250)}@example.com`,
+  // Буквы не на латинице: почта шлюза такой адрес не отправляет.
+  "вася@example.com",
+  "ivan@пример.com",
+  "ivan@пример.рф",
+  // Точка в начале, в конце и две подряд, дефис на краю метки домена, цифра в зоне.
+  ".a@example.com",
+  "a.@example.com",
+  "a..b@example.com",
+  "a@-bad.com",
+  "a@bad-.com",
+  "a@example.c0m",
+  "a'b@example.com",
+  `${"a".repeat(65)}@example.com`,
+];
+
+test("address and key are checked before anything is stored", () => {
   assert.equal(cleanEmail("  Reader@Example.COM "), "reader@example.com");
-  for (const bad of [
-    "",
-    "reader",
-    "reader@example",
-    "a b@example.com",
-    "<x>@example.com",
-    "a@b@c.ru",
-    `${"a".repeat(250)}@example.com`,
-  ])
-    assert.equal(cleanEmail(bad), null, bad);
+  for (const good of GOOD_ADDRESSES) assert.equal(cleanEmail(good), good, good);
+  for (const bad of BAD_ADDRESSES) assert.equal(cleanEmail(bad), null, bad);
+  // Подсказка называет причину, если в адресе есть буквы не на латинице.
+  assert.match(addressHint("вася@example.com"), /на латинице/);
+  assert.equal(addressHint("reader@example"), "Проверьте, пожалуйста, адрес почты");
   assert.ok(looksLikeKey(KEY));
   for (const bad of ["", "short", `${KEY}?`, 12345, undefined]) assert.ok(!looksLikeKey(bad));
+});
+
+test("address is cleaned the same way the gateway checks it", (t) => {
+  // Тот же список проверяет шлюз: адрес, который принял сайт, шлюз не отбросит, и наоборот.
+  const samples = [...GOOD_ADDRESSES, ...BAD_ADDRESSES];
+  const ascii = JSON.stringify(samples).replace(
+    /[\u0080-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  const code = [
+    "import importlib.util, json, sys",
+    "spec = importlib.util.spec_from_file_location('gateway', 'deploy/digest_gateway.py')",
+    "gateway = importlib.util.module_from_spec(spec); sys.modules['gateway'] = gateway; spec.loader.exec_module(gateway)",
+    "print(json.dumps([gateway.address_ok(address) for address in json.loads(sys.argv[1])]))",
+  ].join("\n");
+  let answer: string;
+  try {
+    answer = execFileSync("python3", ["-I", "-c", code, ascii], { encoding: "utf8" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return t.skip("нет python3");
+    throw error;
+  }
+  assert.deepEqual(
+    JSON.parse(answer),
+    samples.map((address) => cleanEmail(address) !== null),
+  );
 });
 
 test("one confirmation letter a day and three at most for one address", () => {
@@ -209,8 +263,14 @@ test("no consent, bad address and robots leave no trace", async () => {
     NOON,
   );
   const typo = await site.subscribeRequest({ email: "reader@example", consent: true }, ip(), NOON);
+  const cyrillic = await site.subscribeRequest(
+    { email: "вася@example.com", consent: true },
+    ip(),
+    NOON,
+  );
   assert.ok(!noConsent.ok && /согласие/.test(noConsent.error));
   assert.ok(!typo.ok && /адрес почты/.test(typo.error));
+  assert.ok(!cyrillic.ok && /на латинице/.test(cyrillic.error));
   // Робот заполнил скрытое поле: ему отвечают как всем, адрес не записывается.
   assert.deepEqual(
     await site.subscribeRequest({ email: "bot@example.com", consent: true, trap: "x" }, ip(), NOON),
@@ -362,6 +422,80 @@ test("terms from the policy hold without any visitor", async () => {
   await site.sweep(Date.parse("2027-02-15T12:00:00+03:00"));
   assert.deepEqual(copies(), []);
   assert.equal(stored(dir).items.length, 1);
+});
+
+test("old requests leave the letter queue even when the gateway is stopped", async () => {
+  const dir = folder();
+  const DAY = 24 * HOUR;
+  const box = join(dir, "outbox");
+  await site.subscribeRequest({ email: "reader@example.com", consent: true }, ip(), NOON);
+  await site.subscribeRequest({ email: "late@example.com", consent: true }, ip(), NOON + 3 * DAY);
+  // Обрыв записи оставил временный файл с адресом, а чужой файл к очереди не относится.
+  writeFileSync(join(box, `${NOON}-broken.tmp`), "{}");
+  writeFileSync(join(box, "note.txt"), "");
+  assert.equal(readdirSync(box).length, 4);
+
+  // Шлюз очередь не разбирал. Через 7 дней заявку удаляет сайт: столько же живет неподтвержденный адрес.
+  await site.sweep(NOON + 7 * DAY - 1000);
+  assert.equal(readdirSync(box).length, 4);
+  await site.sweep(NOON + 7 * DAY + 1000);
+  assert.deepEqual(
+    queued(dir).map((letter) => letter.to),
+    ["late@example.com"],
+  );
+  assert.deepEqual(
+    readdirSync(box).filter((name) => !name.endsWith(".json")),
+    ["note.txt"],
+  );
+  await site.sweep(NOON + 10 * DAY + 1000);
+  assert.deepEqual(readdirSync(box), ["note.txt"]);
+});
+
+test("address stored under another rule can still be removed", async () => {
+  const dir = folder();
+  // Запись появилась при другом правиле проверки: сейчас форма такой адрес не примет.
+  const record = (email: string, key: string) => ({
+    email,
+    status: "confirmed",
+    key,
+    createdAt: new Date(NOON).toISOString(),
+    confirmedAt: new Date(NOON).toISOString(),
+    consent: { at: new Date(NOON).toISOString(), ip: "203.0.113.1", version: "2026-12-31" },
+    letters: [],
+  });
+  const items = [record("вася@example.com", KEY), record("a..b@example.com", OTHER)];
+  writeFileSync(join(dir, "subscribers.json"), JSON.stringify({ version: 1, items }));
+  assert.equal(cleanEmail("вася@example.com"), null);
+  assert.deepEqual(await site.unsubscribeByEmail(" Вася@Example.com ", ip(), NOON), { ok: true });
+  assert.deepEqual(
+    stored(dir).items.map((item) => item.email),
+    ["a..b@example.com"],
+  );
+  assert.deepEqual(await site.remove("a..b@example.com", NOON), { ok: true });
+  assert.deepEqual(stored(dir).items, []);
+  // Строка без знака @ - не адрес: ответ с подсказкой, список не читается.
+  for (const bad of ["", "example.com", "a b@example.com", `${"a".repeat(250)}@example.com`]) {
+    assert.equal((await site.unsubscribeByEmail(bad, ip(), NOON)).ok, false, bad);
+    assert.equal((await site.remove(bad, NOON)).ok, false, bad);
+  }
+});
+
+test("a broken write leaves no copy of the list behind", async () => {
+  const dir = folder();
+  await site.subscribeRequest({ email: "reader@example.com", consent: true }, ip(), NOON);
+  // Обрыв записи оставил временную копию списка с адресами. Вторая копия свежая: запись еще идет.
+  const stray = join(dir, "subscribers.json.0000.tmp");
+  const fresh = join(dir, "subscribers.json.1111.tmp");
+  writeFileSync(stray, '{"items":[{"email":"gone@example.com"}]}');
+  writeFileSync(fresh, "{}");
+  utimesSync(stray, new Date(NOON), new Date(NOON));
+  utimesSync(fresh, new Date(NOON + HOUR), new Date(NOON + HOUR));
+  await site.sweep(NOON + HOUR + 60 * 1000);
+  assert.ok(!existsSync(stray));
+  assert.ok(existsSync(fresh));
+  assert.equal((await site.list(NOON + HOUR)).rows.length, 1);
+  await site.sweep(NOON + 3 * HOUR);
+  assert.ok(!existsSync(fresh));
 });
 
 test("the mail gateway reads the list the site writes", async (t) => {

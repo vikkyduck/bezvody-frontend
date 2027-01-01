@@ -4,12 +4,14 @@
 #   шлюз deploy/digest_gateway.py        -> /usr/local/sbin/nowater-digest
 #   наблюдатель deploy/digest_watch.py   -> /usr/local/sbin/nowater-digest-watch, раз в 5 минут
 #   очередь писем подтверждения подписки -> раз в минуту
+#   сроки хранения адресов               -> раз в час, и при остановленной рассылке тоже
 #   папка подписчиков для сайта          -> /var/lib/nowater-digest/site
 #   адрес выпусков                       -> https://nowater.tech/digest/N
 #
 #   deploy/setup-digest.sh            - поставить или обновить
-#   deploy/setup-digest.sh --off      - остановить рассылку: выпуски и письма подтверждения не уходят
-#   deploy/setup-digest.sh --resume   - снять паузу почты после исправления причины отказа
+#   deploy/setup-digest.sh --off      - остановить рассылку: выпуски и письма подтверждения не уходят,
+#                                       запуск, который уже идет, обрывается на текущем письме
+#   deploy/setup-digest.sh --resume   - снять паузы почты после исправления причины отказа
 #
 # Почту скрипт не настраивает: дайджест уходит с того же ящика, что AI-радар (deploy/setup-radar.sh).
 # Сайт с формой подписки выкатывает ./deploy.sh. Порядок работы - digest/README.md.
@@ -30,10 +32,15 @@ fi
 
 case "${1:-}" in
   --off)
-    "${SSH[@]}" "$SERVER" 'systemctl disable --now nowater-digest-watch.timer nowater-digest-outbox.timer && echo "Рассылка дайджеста остановлена."'
+    # Сначала таймеры, чтобы не начался новый запуск. Потом сами службы: отключение таймера не трогает запуск,
+    # который уже идет, а он может отправлять письма еще несколько минут. stop завершает и наблюдателя, и шлюз,
+    # запущенный им. Адресу, на котором отправка оборвалась, письмо выпуска второй раз не уйдет.
+    # Таймер сроков хранения остается включенным: он писем не отправляет, а сроки названы в политике.
+    "${SSH[@]}" "$SERVER" 'systemctl disable --now nowater-digest-watch.timer nowater-digest-outbox.timer && systemctl stop nowater-digest-watch.service nowater-digest-outbox.service && echo "Рассылка дайджеста остановлена."'
     exit 0 ;;
   --resume)
-    "${SSH[@]}" "$SERVER" 'rm -f /var/lib/nowater-digest/state/pause /var/lib/nowater-digest/state/*.failed && echo "Пауза почты снята."'
+    # Обе паузы шлюза, память очереди подтверждений о заявках с отказом и отметки наблюдателя о неудачных попытках.
+    "${SSH[@]}" "$SERVER" 'rm -f /var/lib/nowater-digest/state/pause /var/lib/nowater-digest/state/outbox-pause /var/lib/nowater-digest/state/outbox-refused /var/lib/nowater-digest/state/*.failed && echo "Паузы почты сняты."'
     exit 0 ;;
   '') ;;
   *) echo 'Запуск: deploy/setup-digest.sh [--off | --resume]' >&2; exit 2 ;;
@@ -115,11 +122,13 @@ if ! grep -q 'digest-probe' <<<"$answer" || ! grep -qi '^x-robots-tag: noindex' 
 fi
 echo "адрес выпусков работает, копия прежней настройки nginx: $backup"
 
+# Сроки хранения, паузы и время отправки шлюз считает по часам сервера. Поэтому службы стартуют после того,
+# как часы сверены: time-sync.target. Таймеры с OnCalendar ждут эту цель и без записи.
 unit() {  # имя, описание, команда, папки для записи
   cat > "/etc/systemd/system/$1.service" <<UNIT
 [Unit]
 Description=$2
-After=network-online.target
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]
@@ -138,6 +147,10 @@ unit nowater-digest-watch 'Дайджест ИИ NOWATER: выпуск из ре
   /usr/local/sbin/nowater-digest-watch '/var/lib/nowater-digest/repo /var/lib/nowater-digest/state /var/www/nowater-reports/digest'
 unit nowater-digest-outbox 'Дайджест ИИ NOWATER: письма со ссылкой подтверждения подписки' \
   '/usr/local/sbin/nowater-digest outbox' '/var/lib/nowater-digest/state /var/lib/nowater-digest/site/outbox'
+# Сроки хранения: журнал шлюза, учет отправки, очередь подтверждений. Команда tidy к почтовому серверу не
+# обращается, поэтому ее таймер --off не выключает: сроки держатся и при остановленной рассылке.
+unit nowater-digest-tidy 'Дайджест ИИ NOWATER: сроки хранения адресов' \
+  '/usr/local/sbin/nowater-digest tidy' '/var/lib/nowater-digest/state /var/lib/nowater-digest/site/outbox'
 cat > /etc/systemd/system/nowater-digest-watch.timer <<'UNIT'
 [Unit]
 Description=Дайджест ИИ NOWATER: проверять репозиторий раз в 5 минут
@@ -162,12 +175,25 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 UNIT
+cat > /etc/systemd/system/nowater-digest-tidy.timer <<'UNIT'
+[Unit]
+Description=Дайджест ИИ NOWATER: проверять сроки хранения раз в час
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
 systemctl daemon-reload
 systemctl enable --now nowater-digest-watch.timer nowater-digest-outbox.timer >/dev/null
+systemctl enable --now nowater-digest-tidy.timer >/dev/null
 
 # Установку обычно повторяют после исправления: отметки о неудачных попытках снимаются. Паузу почты снимает --resume.
 rm -f /var/lib/nowater-digest/state/*.failed
-for name in outbox watch; do
+for name in tidy outbox watch; do
   if systemctl start "nowater-digest-$name.service"; then
     echo "первый запуск $name: без ошибок"
   else
@@ -176,7 +202,7 @@ for name in outbox watch; do
     exit 1
   fi
 done
-systemctl list-timers 'nowater-digest-*' --no-pager | sed -n '1,3p'
+systemctl list-timers 'nowater-digest-*' --no-pager | sed -n '1,4p'
 tail -n 5 /var/lib/nowater-digest/state/watch.log 2>/dev/null || echo 'журнал наблюдателя пока пуст: свежих выпусков в репозитории нет'
 rm -rf "$stage"
 REMOTE
