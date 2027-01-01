@@ -633,10 +633,11 @@ def page(issue: dict[str, Any]) -> str:
     tiles += [tile(f"signal-{n}", "", tags(s["badge"], "span") + f'<span class="t">{small(s["title"])}</span><span class="n">{n:02d}</span>')
               for n, s in enumerate(signals, 2)]
     if f:
-        # Тире в подписи цифры не привязано к слову перед ним: так решено 22.12.2026, тогда строка этой плитки
-        # на экране 640 px была 99 px.
+        # Тире в подписи цифры остается со словом перед ним, как в остальном тексте страницы. До 01.01.2027 оно
+        # не было привязано: строка этой плитки на экране 640 px была 99 px. Теперь строка не уже 175 px, а связка
+        # слова с тире до 16 знаков шрифтом 16 px по замеру занимает до 146 px.
         tiles.append(tile("figure", " tile-figure", f'<span class="v">{DIGIT_GROUPS.sub(NBSP, H(f["value"]))}</span>'
-                          f'<span class="d">{small(f["caption"], dash=0)}</span><span class="n">{H(L["figure"])}</span>'))
+                          f'<span class="d">{small(f["caption"])}</span><span class="n">{H(L["figure"])}</span>'))
     if len(tiles) % 2 == 0:  # малых плиток нечетное число: последний ряд дополняет плитка сводной таблицы
         tiles.append(tile("product", "", f'<span class="t">{small(L["table"])}</span>'))
     bento = '<nav class="bento" aria-label="Карта выпуска">' + "".join(tiles) + "</nav>"

@@ -42,8 +42,8 @@ def visible(markup: str) -> str:
 
 
 # Замер карты выпуска на готовой странице в Chromium: что шире экрана, что вышло за строку плитки, какая строка
-# метки начинается с дефиса. Идет там, где есть node и Playwright с Chromium. Где их нет или браузер не запустился,
-# замер не проводится и тест пропускается: эти же тесты сервер запускает перед обновлением шлюза
+# метки или подписи начинается с дефиса. Идет там, где есть node и Playwright с Chromium. Где их нет или браузер
+# не запустился, замер не проводится и тест пропускается: эти же тесты сервер запускает перед обновлением шлюза
 # (deploy/radar_update.py), и отсутствие браузера не должно останавливать обновление.
 MAP_WIDTHS = [320, 390, 475, 639, 640, 641, 700, 720, 760, 800, 818, 900, 930, 959, 960, 961, 1000, 1100, 1159, 1180, 1440]
 MAP_PROBE = r"""
@@ -88,7 +88,7 @@ function probe() {
       const found = lines(part);
       const right = Math.max(part.matches('.tag') ? part.getBoundingClientRect().right : -1e9, ...found.map((x) => x.right));
       if (right - edge > 0.5) row.out.push({ part: part.className, over: round(right - edge), text: part.textContent.slice(0, 40) });
-      if (part.matches('.tag')) found.slice(1).forEach((x) => { if (/^\s*-/.test(x.text)) row.dash.push(x.text.slice(0, 40)); });
+      if (part.matches('.tag, .d')) found.slice(1).forEach((x) => { if (/^\s*-/.test(x.text)) row.dash.push(x.text.slice(0, 40)); });
       if (part.matches('.v')) row.figure = round(parseFloat(getComputedStyle(part).fontSize));
     }
   }
@@ -311,8 +311,9 @@ class RenderTest(unittest.TestCase):
         self.assertIn("<p>Контур&nbsp;- Доверие и&nbsp;защита сделок, идея фичи&nbsp;- одной строкой.</p>", page)
         self.assertIn('<p class="caption">активных продавцов Etsy&nbsp;- за&nbsp;третий квартал</p>', page)
         self.assertIn("<strong>Пример темы в два поля</strong>&nbsp;- разовый случай", page)
-        # В плитке цифры недели тире не привязано: так решено 22.12.2026, тогда строка плитки на экране 640 px была 99 px.
-        self.assertIn('<span class="d">активных продавцов Etsy - за&nbsp;третий квартал</span>', page)
+        # В плитке цифры недели тире тоже остается со словом перед ним. До 01.01.2027 оно не было привязано:
+        # строка этой плитки на экране 640 px была 99 px. Теперь строка малой плитки не уже 175 px.
+        self.assertIn('<span class="d">активных продавцов Etsy&nbsp;- за&nbsp;третий квартал</span>', page)
         self.assertIn("довод для покупателя - Etsy закрепила право", visible(page))
         # Главный заголовок страницы набран крупнее заголовка письма: связку длиннее 12 знаков он не держит.
         issue["subject"] = "Довод для покупателя - у площадки"
@@ -517,7 +518,7 @@ class RenderTest(unittest.TestCase):
                 self.assertEqual(row["columns"], 1 if row["width"] < 640 else 2 if row["width"] < 960 else 4)
                 self.assertLessEqual(row["wide"], 0, "страница шире экрана")
                 self.assertEqual(row["out"], [], "текст вышел за строку плитки")
-                self.assertEqual(row["dash"], [], "строка метки начинается с дефиса")
+                self.assertEqual(row["dash"], [], "строка метки или подписи начинается с дефиса")
                 # Цифра недели меньше 48 px только в плитке со строкой уже 229 px: на экране 960-1158 px.
                 self.assertEqual(row["figure"] < 48, 960 <= row["width"] <= 1158)
 
